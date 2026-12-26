@@ -91,8 +91,17 @@ def _check_findings(text: str, snapshot_dir: Path | None = None, manifest: dict 
     return errors
 
 
+def _normalize_finding_headings(text: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        prefix, body = match.group(1), match.group(2)
+        normalized = re.sub(r"^###\s+###\s+", "### ", body, flags=re.MULTILINE)
+        return "## Findings" + prefix + normalized
+
+    return re.sub(r"^## Findings([ \t]*\n)(.*?)(?=^## |\Z)", replace, text, flags=re.MULTILINE | re.DOTALL)
+
+
 def append_inspected_files(report_body: str, read_ledger: dict[str, set[int]]) -> str:
-    body = report_body.strip()
+    body = _normalize_finding_headings(report_body).strip()
     # Replace any model-written Inspected Files section with a Python-generated one.
     marker = "## Inspected Files"
     if marker in body:

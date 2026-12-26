@@ -173,7 +173,7 @@ None.
     assert any("does not match cited snapshot lines" in error for error in errors)
 
 
-def test_doubled_finding_heading_fails(tmp_path):
+def test_doubled_finding_heading_is_normalized_before_verification(tmp_path):
     snapshot = tmp_path / "snapshot"
     snapshot.mkdir()
     (snapshot / "main.py").write_text("x = 1\n", encoding="utf-8")
@@ -191,8 +191,10 @@ Evidence [main.py:1]
 ## Recommendations
 None.
 """
+    report = append_inspected_files(body, ledger)
     path = tmp_path / "report.md"
-    path.write_text(append_inspected_files(body, ledger), encoding="utf-8")
+    path.write_text(report, encoding="utf-8")
     passed, errors = verify_report(path, snapshot, manifest, ledger)
-    assert not passed
-    assert any("duplicated markers" in error for error in errors)
+    assert passed, errors
+    assert "### Doubled heading" in report
+    assert "### ### Doubled heading" not in report

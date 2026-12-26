@@ -18,6 +18,9 @@ Produce a Markdown report with exactly these headings:
 ## Findings
 ## Recommendations
 
+When inspecting, check each endpoint and function for: user-controlled URLs or
+paths, missing authentication, state left over between retries, and edge inputs.
+
 Under ## Findings, start each finding with its own ### subheading and put at
 least one citation inside it, with no text before the first subheading. If
 there are none, the section must be exactly: No issues found.
