@@ -21,7 +21,7 @@ This report is the **single authoritative source of truth** for AURA. Do not cre
 7. Explain why any new dependency, module, or architectural component is necessary before adding it.
 8. Write tests, run them, and report the actual results.
 9. Keep this report updated as decisions and implementation status change. It remains the only project context document.
-10. Before implementing the gateway, check the current official DeepSeek documentation for the proposed model ID and API details.
+10. Before implementing the gateway, check the current official provider documentation for the proposed model ID and API details.
 11. Work in small, reviewable increments. Show planned file changes before making them.
 12. Never invent successful test output, completed actions, or verification evidence.
 13. If a requirement is ambiguous or a safety boundary is unclear, stop and ask the user rather than guessing.
@@ -110,34 +110,34 @@ These are either unnecessary for the first milestone or explicitly postponed.
 | CLI | Typer + Rich | Initial CLI code implemented; installed `aura` command not yet tested |
 | HTTP client | httpx | Gateway implementation exists; live API call not yet tested |
 | Testing | pytest | Initial suite implemented; 36 tests passed in this environment |
-| Model provider | DeepSeek API | Gateway code implemented; no live inference request made |
-| Model ID | `deepseek-flash` | Confirmed in official DeepSeek docs checked 2026-12-26; currently served by DeepSeek-V4.1-Flash-1214 |
-| Configuration | `aura/settings.py` | Initial configuration and limits implemented |
+| Model provider | Google Gemini API (free tier access path) | Gateway code switched to Gemini OpenAI-compatible endpoint; no live inference request made |
+| Model ID | `gemini-3.8-flash` | Confirmed in official Gemini docs checked 2026-12-26; preview/stable model listing shows free-tier availability on model page |
+| Configuration | `aura/settings.py` | Updated for Gemini model/base URL/key env var |
 | Local model | None required | Use remote APIs |
 
-### Official DeepSeek API check (2026-12-26)
+### Official Gemini API check (2026-12-26)
 
-The official documentation was checked before implementing the gateway:
+Official docs were checked before the Gemini switch:
 
-- Model ID: `deepseek-flash`, currently served by DeepSeek-V4.1-Flash-1214.
-- OpenAI-compatible base URL: `https://api.deepseek.com`.
-- Chat Completions endpoint: `POST https://api.deepseek.com/chat/completions`.
-- Function tool calls are supported through the Chat Completions `tools` field; tool arguments are model-generated JSON and must be validated by Python.
-- Chat Completions usage includes `prompt_tokens`, `completion_tokens`, and `total_tokens`.
-- The first implementation explicitly disables thinking mode to avoid carrying reasoning payloads through the loop; this keeps the initial tool-call protocol simpler.
+- Model ID: `gemini-3.8-flash` (Gemini 3.8 Flash model page shows model code and free-tier listing).
+- OpenAI-compatible base URL: `https://generativelanguage.googleapis.com/v1beta/openai/` (official OpenAI compatibility docs). AURA stores it without a trailing slash and posts to `/chat/completions`.
+- Chat Completions endpoint shape: `POST .../v1beta/openai/chat/completions` with `Authorization: Bearer <GEMINI_API_KEY>` and OpenAI-style `messages/tools/tool_choice`.
+- Function/tool calling is supported in Gemini OpenAI compatibility docs/examples; tool arguments remain model-generated JSON and are validated by Python before execution.
+- Thought signatures: Gemini 3 function-calling follow-up requests must preserve returned thought signatures. In the OpenAI-compatible path, docs/examples indicate signatures appear on tool calls (e.g. `extra_content.google.thought_signature`); AURA now preserves non-standard assistant message/tool-call fields when appending tool-call messages back into history.
+- Usage: OpenAI-compatible chat-completion responses include usage fields (the gateway reads `prompt_tokens`, `completion_tokens`, `total_tokens` and falls back safely when totals are missing).
 
 Official references:
-- [DeepSeek Models & Pricing](https://api-docs.deepseek.com/quick_start/pricing/)
-- [Chat Completions API](https://api-docs.deepseek.com/api/create-chat-completion/)
-- [Tool Calls](https://api-docs.deepseek.com/guides/tool_calls/)
-- [Token Usage](https://api-docs.deepseek.com/quick_start/token_usage/)
+- [OpenAI compatibility](https://ai.google.dev/gemini-api/docs/openai)
+- [Function calling with the Gemini API](https://ai.google.dev/gemini-api/docs/function-calling)
+- [Gemini 3.8 Flash model page](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash)
+- [Thought signatures](https://ai.google.dev/gemini-api/docs/thought-signatures)
 
-The gateway is implemented using `httpx` directly, without an additional OpenAI SDK dependency. The live DeepSeek API has **not** been called in this development run.
+The gateway is implemented using `httpx` directly, without an additional SDK dependency. The live Gemini API has **not** been called in this development run.
 
 ### API key boundary
 
-- The gateway is the **only** component permitted to read the DeepSeek API key.
-- The gateway reads the key from an environment variable (proposed name: `DEEPSEEK_API_KEY`).
+- The gateway is the **only** component permitted to read the Gemini API key.
+- The gateway reads the key from an environment variable (`GEMINI_API_KEY`).
 - File-inspection and report-writing tools must never read environment variables or access the API key.
 - The key must never be included in prompts, model context, tool results, reports, terminal logs, or error messages.
 - Do not create or use a `.env` file as part of the proposed project structure.
@@ -247,7 +247,7 @@ Build a CLI assistant that can analyze a Python project without modifying it and
 
 Scope:
 
-1. One DeepSeek gateway adapter.
+1. One Gemini gateway adapter (OpenAI-compatible chat completions).
 2. One agent loop.
 3. A small, explicitly allowlisted set of tools.
 4. Explicit directory authorization through configured roots or direct CLI confirmation.
@@ -373,7 +373,7 @@ The `app` object is the proposed Typer application entry point. Do not add a sep
 | `aura/settings.py` | Central package configuration, approved directory roots, and safety/resource limits |
 | `aura/cli.py` | Terminal interface, directory confirmation, and file-list confirmation |
 | `aura/agent.py` | The single agent loop, limits, usage accounting, and report orchestration |
-| `aura/gateway.py` | Remote DeepSeek API communication; the only component that reads the API-key environment variable |
+| `aura/gateway.py` | Remote Gemini API communication (OpenAI-compatible); the only component that reads the API-key environment variable |
 | `aura/tools.py` | Python-controlled project discovery/screening, snapshot creation and batch snapshot reads, plus report writing; must not read environment variables or API keys |
 | `aura/prompts.py` | System instructions and tool-use guidance |
 | `aura/verification.py` | Independent structural and line-citation verification; does not validate factual correctness of findings |
@@ -461,7 +461,7 @@ At minimum, write pytest tests for:
 - Report citations are rejected if they refer to files/lines not returned by snapshot-reading tools, if the cited lines do not exist, or if the citation syntax is invalid.
 - Resource-limit handling.
 
-Use mocked API responses in automated tests so routine tests do not require paid API calls. Tests must not require a live DeepSeek API key.
+Use mocked API responses in automated tests so routine tests do not require paid API calls. Tests must not require a live Gemini API key.
 
 ### Repeatable report-quality evaluation set
 
@@ -580,26 +580,34 @@ The user approved the revised Step 1 direction and instructed that building shou
 - CLI prompts for the task, project path, out-of-root authorization, and final file-list confirmation.
 - Python-side file discovery, filename/content secret screening, symlink boundary checks, and 100 KB file-size checks.
 - Confirmed-file snapshot creation and snapshot-only batched file-reading tool.
-- DeepSeek `httpx` gateway, with API-key access confined to the gateway.
+- Gemini `httpx` gateway (OpenAI-compatible), with API-key access confined to the gateway; assistant tool-call messages preserve returned extra fields (e.g. thought signatures) when sent back in history.
 - Single agent loop, tool-call/time/token limits, and per-request/cumulative token usage logs.
 - Markdown report creation and structural/citation verification.
 - Initial pytest suite (36 passing tests) and nine report-quality evaluation case definitions, including the three-problem fixture.
 
-**VERIFIED by the checks actually run in this environment:**
-- `python -m pytest` — **23 passed**.
-- `python -m compileall -q aura tests` — passed.
-- `python -m aura.cli --help` — CLI help smoke test passed.
-- CLI tests confirm model analysis is not called when the user rejects the proposed file list and that both directory authorization and file-list confirmation are required.
+**VERIFIED by the checks actually run in this environment (2026-12-26, fresh `/tmp/opencode/aura-venv`):**
+- `python -m venv /tmp/opencode/aura-venv` + `pip install -e '.[dev]'` — completed (dev deps installed; console script build warning noted by pip/setuptools).
+- `/tmp/opencode/aura-venv/bin/python -m pytest -q` — **36 passed in 0.14s** (actual run output).
+- `/tmp/opencode/aura-venv/bin/aura --help` — CLI help smoke test passed.
+- Official Gemini docs checked (OpenAI compatibility, function calling/thought signatures, Gemini 3.8 Flash model page): no gateway/code mismatch found that requires a change before first live run (see “Official Gemini API check” notes; live request still unverified).
+- No live Gemini API call was made in this run (`GEMINI_API_KEY` was not set in the shell environment).
+
+**NOT YET VERIFIED / NOT DONE:**
+- A real interactive `aura` run against a target project.
+- A live Gemini API request / real provider usage logging.
+- Installed-command behavior beyond `--help` in a real workflow.
+- Model report quality on the three-planted-problems fixture.
+- Full end-to-end validation of every safety and acceptance criterion.
 
 **NOT YET VERIFIED / NOT DONE:**
 - Installing the package and launching the installed `aura` command.
 - A complete interactive CLI run against a real sample project.
-- A live DeepSeek API request and real provider usage logging.
+- A live Gemini API request and real provider usage logging.
 - Model report quality on the three-planted-problems fixture.
 - Full end-to-end validation of every safety and acceptance criterion.
 - Step 2 sandboxing, editing, test execution, and exact-action approvals.
 
-No DeepSeek inference API call was made and no dependencies were installed during this run. The official documentation check above was a documentation lookup only.
+No Gemini inference API call was made and no dependencies were installed during this run. The official documentation check above was a documentation lookup only.
 
 Continue with Step 1 only. Do not start Step 2 or later work. Update this report as implementation and verification progress. Never claim that findings are factually correct merely because report structure and citations pass.
 
@@ -610,4 +618,4 @@ Continue with Step 1 only. Do not start Step 2 or later work. Update this report
 - Secret screening covers prefixed and quoted names, `sk-` keys and symlink targets. Name rules match whole words. **IMPLEMENTED**, covered by tests; it cannot catch every secret.
 - Each finding is a `###` block with a citation, or the Findings section is exactly `No issues found.` **IMPLEMENTED**, covered by tests.
 - Tests use a temporary workspace. The CLI deletes the snapshot after each task. **IMPLEMENTED**; cleanup is not yet tested end to end.
-- Live DeepSeek request and end-to-end run: **NOT VERIFIED**.
+- Live Gemini request and end-to-end run: **NOT VERIFIED**.

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from . import settings
-from .gateway import DeepSeekGateway, GatewayError
+from .gateway import GeminiGateway, GatewayError
 from .prompts import READ_TOOL, SYSTEM_PROMPT
 from .tools import read_snapshot_files
 from .verification import append_inspected_files, verify_report
@@ -30,9 +30,9 @@ def _save_usage(task_id: str, records: list[dict[str, Any]]) -> None:
     path.write_text(json.dumps({"task_id": task_id, "requests": records, "cumulative_total_tokens": sum(r["total_tokens"] for r in records)}, indent=2), encoding="utf-8")
 
 
-def run_analysis(task: str, task_id: str, snapshot_dir: Path, manifest: dict, gateway: DeepSeekGateway | None = None) -> tuple[Path, dict[str, Any]]:
+def run_analysis(task: str, task_id: str, snapshot_dir: Path, manifest: dict, gateway: GeminiGateway | None = None) -> tuple[Path, dict[str, Any]]:
     owns_gateway = gateway is None
-    gateway = gateway or DeepSeekGateway()
+    gateway = gateway or GeminiGateway()
     started = time.monotonic()
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -84,7 +84,11 @@ def run_analysis(task: str, task_id: str, snapshot_dir: Path, manifest: dict, ga
                 final_report = message.get("content") or ""
                 break
 
-            messages.append({"role": "assistant", "content": message.get("content"), "tool_calls": tool_calls_response})
+            assistant_message = {"role": "assistant", "content": message.get("content"), "tool_calls": tool_calls_response}
+            for key, value in message.items():
+                if key not in assistant_message:
+                    assistant_message[key] = value
+            messages.append(assistant_message)
             for call in tool_calls_response:
                 tool_calls += 1
                 if tool_calls > settings.MAX_TOOL_CALLS:

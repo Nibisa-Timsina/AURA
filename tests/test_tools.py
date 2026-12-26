@@ -81,7 +81,7 @@ def test_file_tools_do_not_read_environment_or_gateway_key():
     source = inspect.getsource(tools_module)
     assert "os.environ" not in source
     assert "os.getenv" not in source
-    assert "DEEPSEEK_API_KEY" not in source
+    assert "GEMINI_API_KEY" not in source
 
 
 def test_snapshot_rejects_file_changed_after_user_confirmation(tmp_path, monkeypatch):

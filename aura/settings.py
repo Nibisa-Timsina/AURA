@@ -13,9 +13,9 @@ TASK_LOGS_DIR = WORKSPACE_DIR / "task_logs"
 # separate, explicit confirmation in the CLI for that exact directory.
 APPROVED_ROOTS: tuple[Path, ...] = ()
 
-MODEL_NAME = "deepseek-flash"
-API_BASE_URL = "https://api.deepseek.com"
-API_KEY_ENV = "DEEPSEEK_API_KEY"
+MODEL_NAME = "gemini-3.5-flash-lite"
+API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+API_KEY_ENV = "GEMINI_API_KEY"
 REQUEST_TIMEOUT_SECONDS = 45
 
 MAX_TOOL_CALLS = 20

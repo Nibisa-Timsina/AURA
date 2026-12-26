@@ -1,4 +1,4 @@
-"""Minimal DeepSeek gateway. This is the only module that reads the API key."""
+"""Minimal Gemini gateway. This is the only module that reads the API key."""
 
 from __future__ import annotations
 
@@ -22,7 +22,48 @@ class GatewayError(RuntimeError):
     pass
 
 
-class DeepSeekGateway:
+def _safe_error_detail(response: httpx.Response, api_key: str) -> str:
+    try:
+        body = response.json()
+    except ValueError:
+        body = response.text
+
+    detail = ""
+    if isinstance(body, dict):
+        error = body.get("error")
+        if isinstance(error, dict):
+            parts = [error.get("status"), error.get("message")]
+            detail = ": ".join(str(part) for part in parts if part)
+        elif error:
+            detail = str(error)
+        else:
+            detail = str(body)
+    elif isinstance(body, list):
+        for item in body:
+            if isinstance(item, dict):
+                error = item.get("error")
+                if isinstance(error, dict):
+                    parts = [error.get("status"), error.get("message")]
+                    detail = ": ".join(str(part) for part in parts if part)
+                    if detail:
+                        break
+                elif error:
+                    detail = str(error)
+                    break
+        if not detail:
+            detail = str(body)
+    else:
+        detail = str(body)
+
+    if api_key:
+        detail = detail.replace(api_key, "[REDACTED]")
+    detail = " ".join(str(detail).split())
+    if len(detail) > 500:
+        detail = detail[:497] + "..."
+    return detail
+
+
+class GeminiGateway:
     def __init__(self, client: httpx.Client | None = None):
         self._client = client or httpx.Client(timeout=settings.REQUEST_TIMEOUT_SECONDS)
         self._owns_client = client is None
@@ -44,7 +85,6 @@ class DeepSeekGateway:
             "tool_choice": "auto",
             "max_tokens": max_tokens,
             "stream": False,
-            "thinking": {"type": "disabled"},
         }
         try:
             response = self._client.post(
@@ -55,12 +95,16 @@ class DeepSeekGateway:
             response.raise_for_status()
             body = response.json()
         except httpx.TimeoutException as exc:
-            raise GatewayError("DeepSeek request timed out.") from exc
+            raise GatewayError("Gemini request timed out.") from exc
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
-            raise GatewayError(f"DeepSeek returned HTTP {status}.") from exc
+            detail = _safe_error_detail(exc.response, api_key)
+            message = f"Gemini returned HTTP {status}."
+            if detail:
+                message = f"{message} {detail}"
+            raise GatewayError(message) from exc
         except (httpx.HTTPError, ValueError) as exc:
-            raise GatewayError("DeepSeek request failed or returned invalid JSON.") from exc
+            raise GatewayError("Gemini request failed or returned invalid JSON.") from exc
 
         try:
             choice = body["choices"][0]
@@ -75,4 +119,4 @@ class DeepSeekGateway:
                 usage["total_tokens"] = usage["prompt_tokens"] + usage["completion_tokens"]
             return GatewayResult(message=message, usage=usage, model=body.get("model", settings.MODEL_NAME))
         except (KeyError, IndexError, TypeError, ValueError) as exc:
-            raise GatewayError("DeepSeek response did not match the expected chat-completion format.") from exc
+            raise GatewayError("Gemini response did not match the expected chat-completion format.") from exc
