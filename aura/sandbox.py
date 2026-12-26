@@ -136,10 +136,25 @@ def _minimal_env() -> dict[str, str]:
     return {key: os.environ[key] for key in _POPEN_ENV_KEYS if key in os.environ}
 
 
-def build_sandbox_argv(temp_copy: Path, argv: Sequence[str], unit_name: str, limits: SandboxLimits) -> list[str]:
+def build_sandbox_argv(
+    temp_copy: Path,
+    argv: Sequence[str],
+    unit_name: str,
+    limits: SandboxLimits,
+    testlib_dir: Path | None = None,
+) -> list[str]:
     if not argv or not all(isinstance(arg, str) for arg in argv):
         raise SandboxError("Sandbox command must be a non-empty list of strings.")
     copy_dir = _require_provenance(temp_copy)
+    extra: list[str] = []
+    if testlib_dir is not None:
+        try:
+            lib_dir = Path(testlib_dir).resolve(strict=True)
+        except OSError as exc:
+            raise SandboxError("Test library directory is missing.") from exc
+        if not lib_dir.is_dir():
+            raise SandboxError("Test library directory is not a directory.")
+        extra = ["--setenv", "PYTHONPATH", "/aura-testlib", "--ro-bind", str(lib_dir), "/aura-testlib"]
     return [
         "systemd-run", "--user", "--scope", "--quiet", f"--unit={unit_name}",
         "-p", "MemoryAccounting=yes",
@@ -156,6 +171,7 @@ def build_sandbox_argv(temp_copy: Path, argv: Sequence[str], unit_name: str, lim
         "--dev", "/dev",
         "--proc", "/proc",
         "--tmpfs", "/tmp",
+        *extra,
         "--bind", str(copy_dir), str(copy_dir),
         "--chdir", str(copy_dir),
         "--", *argv,
@@ -178,12 +194,18 @@ def _kill_scope(unit_name: str, proc: subprocess.Popen[bytes] | None) -> None:
         proc.wait()
 
 
-def run_sandboxed(temp_copy: Path, argv: Sequence[str], *, limits: SandboxLimits | None = None) -> SandboxResult:
+def run_sandboxed(
+    temp_copy: Path,
+    argv: Sequence[str],
+    *,
+    limits: SandboxLimits | None = None,
+    testlib_dir: Path | None = None,
+) -> SandboxResult:
     copy_dir = _require_provenance(temp_copy)
     _require_tools()
     limits = limits or SandboxLimits()
     unit_name = f"aura-sandbox-{uuid.uuid4().hex}.scope"
-    cmd = build_sandbox_argv(copy_dir, argv, unit_name, limits)
+    cmd = build_sandbox_argv(copy_dir, argv, unit_name, limits, testlib_dir)
     proc: subprocess.Popen[bytes] | None = None
     selector: selectors.DefaultSelector | None = None
     chunks: list[bytes] = []

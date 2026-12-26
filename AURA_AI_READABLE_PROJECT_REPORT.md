@@ -689,9 +689,9 @@ Step 1 is complete. Do not start Step 2 without explicit approval; start with th
 
 ---
 
-## 13. Step 2 plan (items 1-2 built; no CLI/test-runner code yet)
+## 13. Step 2 plan (items 1-3 built; no CLI flow yet)
 
-Step 2 adds sandboxed file editing, test execution, and exact-action approvals. Only items 1 (the sandbox) and 2 (safe file editing) are built here.
+Step 2 adds sandboxed file editing, test execution, and exact-action approvals. Items 1 (the sandbox), 2 (safe file editing), and 3 (sandboxed pytest) are built here; the CLI flow is not connected.
 
 ### Sandbox feasibility check (2026-12-26, read-only, no installs)
 - Installed: `/usr/bin/bwrap` (`bubblewrap 0.11.1`), `/usr/bin/systemd-run`, Ubuntu kernel `Linux 7.0.0-48-generic`, unprivileged uid `1000`. `bwrap --help` confirms **no `--rlimit-*` flags**.
@@ -713,12 +713,13 @@ Step 2 adds sandboxed file editing, test execution, and exact-action approvals. 
 | Sandbox bind scope and cleanup | Only temp copy writable; system roots `--ro-bind`, `/tmp` `--tmpfs`, `--die-with-parent`; `copy_confirmed_files()` removes its destination on screening failure, callers remove the temp copy in `finally` in later items, and `_kill_scope` always runs in `finally` | Write to `/tmp/escape` and `/etc` fails; failed screening leaves no partial copy. |
 | No arbitrary commands | Python builds fixed argv (no `shell=True`) and allowlists executables in later items | Mocked model requesting `rm` or `bash -c` is rejected before `bwrap` runs. |
 | **Built now (item 2):** Safe editing, exact-diff approval, pre-apply hash recheck | `aura/editing.py` accepts only one `propose_edit` tool call for an existing confirmed snapshot file; Python rejects paths outside the project, symlinks, secret filenames/content, and oversized diffs/files; builds the full diff with terminal control codes stripped and Rich markup escaped; only typed `YES` approves that exact immutable `EditApproval` once; records base SHA-256 when the diff is made and refuses if the file changed before writing; writes atomically with preserved permissions and a backup outside the project. | Mocked-model tests for create/delete/rename, outside paths, symlinks, `.env`, secret content, oversized edits, control codes/Rich markup, non-`YES` approvals, double approval, post-approval file change, snapshot preconditions, external backup, atomic mode-preserving write, and backup restore. |
-| *(Later items, not built now)* Bounded pytest on temp copy, renewed confirmation | Allowlisted sandboxed test execution with bounded result reporting; changed file list forces renewed confirmation. | pytest caps stop safely; changed file list forces re-confirmation. |
+| **Built now (item 3):** Fixed-command pytest in sandbox | `aura/testing.py` requires typed `YES` before each run; copies only confirmed project files into a fresh screened temp copy (`aura.sandbox.copy_confirmed_files`, unchanged rules) and verifies pytest's declared dependencies from installed metadata against a fixed list (`pytest`, `pluggy`, `iniconfig`, `packaging`, `pygments`); copies those libraries (refusing symlinks) into a separate fresh temp folder mounted read-only at `/aura-testlib` via `bwrap --setenv PYTHONPATH /aura-testlib`; fixed command only (`python3 -m pytest`, no model arguments); deletes both temp folders in `finally` (including errors and Ctrl+C); screens/neutralizes untrusted output, which cannot approve anything; reports `passed`, `failed`, `timed_out`, and `could-not-run` separately, with skipped-only runs never treated as passes and missing dependencies/collection errors as `could-not-run`. | Real bwrap tests with small fixture projects for passed/failed/skipped/timed-out/could-not-run, dependency metadata verification, symlink refusal in libraries, unchanged project screening, read-only `/aura-testlib`, `PYTHONPATH` via `--setenv`, secret output redaction, typed-`YES` gate, and temp-folder cleanup on errors/Ctrl+C. |
+| *(Later items, not built now)* Renewed confirmation on changed file list | Changed file list forces renewed confirmation. | Changed file list forces re-confirmation. |
 
 ### Order of work
 1. **Built now (item 1):** `aura/sandbox.py` + `tests/test_sandbox.py` — temp-copy creation, real bwrap/systemd-run limits, fail-closed launch, output secret screening, and real harmless limit tests.
 2. **Built now (item 2):** `aura/editing.py` + `tests/test_editing.py` — confirmed-file-only edit proposals, Python-side path/symlink/secret/size rejection, sanitized full diff, exact typed-`YES` one-time approval, base-hash recheck, atomic mode-preserving write, external backup; not connected to CLI.
-3. *(Not started)* Allowlisted sandboxed test execution on the temp copy with bounded result reporting.
+3. **Built now (item 3):** `aura/testing.py` + `tests/test_testing.py` — fixed `python -m pytest` in the existing sandbox, read-only `/aura-testlib` prepared from metadata-verified installed packages, typed-`YES` gate, full temp cleanup, screened output, four distinct result statuses; not connected to CLI.
 4. *(Not started)* CLI approval flow and Step 2 acceptance criteria.
 
 ### Sandbox limitations (retained)
