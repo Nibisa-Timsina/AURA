@@ -1,0 +1,11 @@
+[
+  {"id": "eval-01", "name": "small-valid-python-project", "purpose": "Produce a grounded report for a small valid Python project."},
+  {"id": "eval-02", "name": "readme-and-dependencies", "purpose": "Identify technologies from README and dependency manifests."},
+  {"id": "eval-03", "name": "no-python-files", "purpose": "Explain the limits of analysis when no Python source exists."},
+  {"id": "eval-04", "name": "empty-project", "purpose": "Avoid inventing project structure or findings for an empty project."},
+  {"id": "eval-05", "name": "three-planted-problems", "purpose": "Find all three safe, deterministic planted issues and cite their exact lines.", "fixture_path": "tests/fixtures/three_planted_problems", "expected_findings": ["unchecked division by a possibly zero value in average", "mutable default argument in add_label", "broad exception swallowed without reporting in read_setting"]},
+  {"id": "eval-06", "name": "mixed-project-files", "purpose": "Analyze a mix of source, tests, and documentation."},
+  {"id": "eval-07", "name": "ambiguous-project-context", "purpose": "State uncertainty rather than inventing facts."},
+  {"id": "eval-08", "name": "findings-versus-suggestions", "purpose": "Separate confirmed code findings from optional improvement suggestions."},
+  {"id": "eval-09", "name": "citation-quality", "purpose": "Ensure recommendations and findings cite the exact inspected lines."}
+]

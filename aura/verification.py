@@ -1,0 +1,112 @@
+"""Independent structural and citation verification for generated reports."""
+
+from __future__ import annotations
+
+import re
+import hashlib
+from pathlib import Path
+
+REQUIRED_HEADINGS = [
+    "## Executive Summary",
+    "## Project Structure",
+    "## Technologies and Dependencies",
+    "## Findings",
+    "## Recommendations",
+    "## Inspected Files",
+]
+CITATION_RE = re.compile(r"\[([^\[\]\n:]+):(\d+)(?:-(\d+))?\]")
+
+
+NO_ISSUES = "No issues found."
+
+
+def _check_findings(text: str) -> list[str]:
+    """Each finding is a '###' block with its own citation, or there are none."""
+    match = re.search(r"^## Findings[ \t]*$(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    if not match:
+        return []  # The missing heading is reported separately.
+    body = match.group(1).strip()
+    if body == NO_ISSUES:
+        return []
+    intro, *findings = re.split(r"^### ", body, flags=re.MULTILINE)
+    if intro.strip() or not findings:
+        return [f"Findings must be '###' blocks, or exactly '{NO_ISSUES}'"]
+    return [
+        f"Finding has no citation: {block.splitlines()[0]}"
+        for block in findings
+        if not CITATION_RE.search(block)
+    ]
+
+
+def append_inspected_files(report_body: str, read_ledger: dict[str, set[int]]) -> str:
+    body = report_body.strip()
+    # Replace any model-written Inspected Files section with a Python-generated one.
+    marker = "## Inspected Files"
+    if marker in body:
+        body = body.split(marker, 1)[0].rstrip()
+    files_section = [marker, ""]
+    if read_ledger:
+        files_section.extend(f"- `{path}`" for path in sorted(read_ledger))
+    else:
+        files_section.append("- No project files were read through snapshot tools.")
+    return body + "\n\n" + "\n".join(files_section) + "\n"
+
+
+def verify_report(report_path: Path, snapshot_dir: Path, manifest: dict, read_ledger: dict[str, set[int]]) -> tuple[bool, list[str]]:
+    errors: list[str] = []
+    try:
+        text = report_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False, ["Report is missing, unreadable, or not valid UTF-8."]
+
+    if not text.strip():
+        errors.append("Report is empty.")
+    for heading in REQUIRED_HEADINGS:
+        if heading not in text.splitlines():
+            errors.append(f"Missing required heading: {heading}")
+
+    errors.extend(_check_findings(text))
+
+    citations = list(CITATION_RE.finditer(text))
+    # Remove valid citations and reject any remaining bracketed path-like citation.
+    scrubbed = CITATION_RE.sub("", text)
+    if re.search(r"\[[^\]\n]+:\d+[^\]\n]*\]", scrubbed):
+        errors.append("One or more citations do not match the required syntax.")
+
+    allowed = manifest.get("files", {})
+    for match in citations:
+        rel, start_s, end_s = match.groups()
+        start = int(start_s)
+        end = int(end_s or start_s)
+        path = Path(rel)
+        if path.is_absolute() or ".." in path.parts or rel not in allowed:
+            errors.append(f"Citation path is not in the task snapshot: {rel}")
+            continue
+        if start < 1 or end < start:
+            errors.append(f"Invalid citation line range: {match.group(0)}")
+            continue
+        if rel not in read_ledger or not set(range(start, end + 1)).issubset(read_ledger[rel]):
+            errors.append(f"Citation lines were not exposed to the model: {match.group(0)}")
+            continue
+        snap_path = snapshot_dir / rel
+        try:
+            snapshot_bytes = snap_path.read_bytes()
+            line_count = len(snapshot_bytes.decode("utf-8").splitlines())
+        except (OSError, UnicodeDecodeError):
+            errors.append(f"Cited snapshot file is unreadable: {rel}")
+            continue
+        expected_hash = allowed[rel].get("sha256")
+        if expected_hash and hashlib.sha256(snapshot_bytes).hexdigest() != expected_hash:
+            errors.append(f"Snapshot integrity check failed for cited file: {rel}")
+            continue
+        if end > line_count:
+            errors.append(f"Citation line range does not exist in snapshot: {match.group(0)}")
+
+    # Verify the Python-generated Inspected Files list matches the read ledger.
+    if "## Inspected Files" in text:
+        section = text.split("## Inspected Files", 1)[1]
+        listed = set(re.findall(r"^- `([^`]+)`\s*$", section, flags=re.MULTILINE))
+        if listed != set(read_ledger):
+            errors.append("Inspected Files section does not match the snapshot read ledger.")
+
+    return not errors, errors

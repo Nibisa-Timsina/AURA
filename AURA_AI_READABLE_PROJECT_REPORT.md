@@ -1,0 +1,613 @@
+# AURA — Project Handoff and Implementation Report
+
+**Project name:** AURA  
+**Full name:** Autonomous Unified Reasoning Assistant  
+**Document purpose:** Authoritative, AI-readable project context for future AI assistants, coding agents, and human collaborators.  
+**Current status:** Step 1 implementation has begun. The initial package skeleton, gateway, CLI, agent loop, snapshot tools, verification module, and tests exist. The latest automated test run passed 36 tests. Step 1 is **not complete**; live API behavior and end-to-end CLI use remain unverified.  
+**Last updated:** 2026-12-26
+
+---
+
+## 1. Instructions for Any AI Reading This Report
+
+This report is the **single authoritative source of truth** for AURA. Do not create or maintain a separate `PROJECT_CONTEXT.md`. If a short handoff is needed, refer future assistants to this report rather than duplicating project requirements.
+
+1. Read this report before proposing changes or writing code.
+2. Follow the latest user instructions in the active conversation if they conflict with this report.
+3. Do not silently restore features or technologies that have been postponed or rejected.
+4. The user has approved proceeding with Step 1 after the revisions in this report. Begin Step 1 only; do not begin later phases.
+5. Work incrementally. Complete Step 1 only before proposing later phases.
+6. Distinguish clearly between **PROPOSED**, **IMPLEMENTED**, **VERIFIED**, and **POSTPONED**. Current implementation status is stated at the top of this report and beside each item. Never label a feature verified unless it has actually been tested.
+7. Explain why any new dependency, module, or architectural component is necessary before adding it.
+8. Write tests, run them, and report the actual results.
+9. Keep this report updated as decisions and implementation status change. It remains the only project context document.
+10. Before implementing the gateway, check the current official DeepSeek documentation for the proposed model ID and API details.
+11. Work in small, reviewable increments. Show planned file changes before making them.
+12. Never invent successful test output, completed actions, or verification evidence.
+13. If a requirement is ambiguous or a safety boundary is unclear, stop and ask the user rather than guessing.
+
+If another project document conflicts with this one, use the user's newest explicit instruction. This report supersedes older, broader AURA proposals where they differ.
+
+---
+
+## 2. Project Vision
+
+AURA is a personal AI assistant designed to understand requests, use approved tools, perform useful work, and provide evidence that the work was completed.
+
+The initial goal is **not** to build a large, fully autonomous, multi-agent platform. The first version should be small, understandable, testable, and safe.
+
+The first useful milestone is a command-line assistant that can inspect a Python project in read-only mode and create a verified Markdown analysis report inside AURA's own workspace.
+
+### Core design principle
+
+**The LLM proposes; Python controls.**
+
+- The language model interprets the user's request and proposes tool calls.
+- Python validates requests, enforces permissions and limits, executes permitted operations, tracks state, and verifies results.
+- The model must not be trusted to enforce security boundaries by itself.
+- AURA must not claim that an action succeeded unless Python has evidence that it did.
+
+---
+
+## 3. User's Development Environment
+
+Design and test for the following environment:
+
+| Component | Specification |
+|---|---|
+| Laptop | Acer Aspire AL14-71P |
+| Operating system | Ubuntu |
+| CPU | Intel Core i5-13500H |
+| CPU configuration | Reported as 12 cores / 16 threads |
+| RAM | 16 GB DDR5-4800 |
+| Storage | 512 GB NVMe SSD |
+| GPU | Intel integrated graphics (Intel UHD) |
+| Model strategy | Remote model APIs; do not depend on running a large local LLM |
+
+Keep the application lightweight and practical for a 16 GB RAM laptop. RAM and storage capacity are constraints for local workloads, dependencies, caches, and development tools—not a reason to run a large model locally.
+
+---
+
+## 4. Architecture: Keep the First Version Small
+
+### Required architecture
+
+- One agent loop.
+- Tools called through that loop.
+- One model provider behind a small gateway adapter.
+- Python owns execution, state, permissions, file discovery/screening, snapshot creation, and verification.
+- A single settings file.
+- SQLite through Python's built-in `sqlite3` module when persistence is introduced.
+
+### Explicitly avoid
+
+Do not introduce these into the first version:
+
+- Specialist or multiple agents.
+- A separate planner.
+- A separate execution-loop framework.
+- A model-router subsystem.
+- OmniRoute.
+- FastAPI.
+- SQLAlchemy.
+- aiosqlite.
+- YAML configuration.
+- Docker.
+- A vector database.
+- Browser automation.
+- Telegram integration.
+- Voice or vision features.
+- Scheduling features.
+
+These are either unnecessary for the first milestone or explicitly postponed.
+
+### Technology choices
+
+| Area | Choice | Status / reason |
+|---|---|---|
+| Language | Python | Initial code implemented |
+| Database, later | Built-in `sqlite3` | Planned for persistence in Step 3; not implemented |
+| CLI | Typer + Rich | Initial CLI code implemented; installed `aura` command not yet tested |
+| HTTP client | httpx | Gateway implementation exists; live API call not yet tested |
+| Testing | pytest | Initial suite implemented; 36 tests passed in this environment |
+| Model provider | DeepSeek API | Gateway code implemented; no live inference request made |
+| Model ID | `deepseek-flash` | Confirmed in official DeepSeek docs checked 2026-12-26; currently served by DeepSeek-V4.1-Flash-1214 |
+| Configuration | `aura/settings.py` | Initial configuration and limits implemented |
+| Local model | None required | Use remote APIs |
+
+### Official DeepSeek API check (2026-12-26)
+
+The official documentation was checked before implementing the gateway:
+
+- Model ID: `deepseek-flash`, currently served by DeepSeek-V4.1-Flash-1214.
+- OpenAI-compatible base URL: `https://api.deepseek.com`.
+- Chat Completions endpoint: `POST https://api.deepseek.com/chat/completions`.
+- Function tool calls are supported through the Chat Completions `tools` field; tool arguments are model-generated JSON and must be validated by Python.
+- Chat Completions usage includes `prompt_tokens`, `completion_tokens`, and `total_tokens`.
+- The first implementation explicitly disables thinking mode to avoid carrying reasoning payloads through the loop; this keeps the initial tool-call protocol simpler.
+
+Official references:
+- [DeepSeek Models & Pricing](https://api-docs.deepseek.com/quick_start/pricing/)
+- [Chat Completions API](https://api-docs.deepseek.com/api/create-chat-completion/)
+- [Tool Calls](https://api-docs.deepseek.com/guides/tool_calls/)
+- [Token Usage](https://api-docs.deepseek.com/quick_start/token_usage/)
+
+The gateway is implemented using `httpx` directly, without an additional OpenAI SDK dependency. The live DeepSeek API has **not** been called in this development run.
+
+### API key boundary
+
+- The gateway is the **only** component permitted to read the DeepSeek API key.
+- The gateway reads the key from an environment variable (proposed name: `DEEPSEEK_API_KEY`).
+- File-inspection and report-writing tools must never read environment variables or access the API key.
+- The key must never be included in prompts, model context, tool results, reports, terminal logs, or error messages.
+- Do not create or use a `.env` file as part of the proposed project structure.
+- Do not pass the API key into the agent loop or general tool layer. Keep credential handling inside the gateway boundary.
+
+---
+
+## 5. Safety and Trust Boundaries
+
+Safety is a core architectural requirement, not a feature to add at the end.
+
+### Model boundary
+
+- Model output is untrusted input.
+- The model may suggest actions but cannot grant itself permissions.
+- Python validates every tool name and argument before execution.
+- Tool results are returned to the model as data, not as trusted instructions.
+- The model cannot authorize a project directory, expand approved roots, or confirm a prompt on the user's behalf.
+
+### Directory authorization and file boundary
+
+AURA may inspect a project only after the directory has been explicitly authorized.
+
+**Allowed project roots are determined in one of two ways:**
+
+1. Roots explicitly listed in `aura/settings.py`; or
+2. A user confirmation entered directly in the CLI for the specific requested directory.
+
+Important rules:
+
+- A path appearing in the user's task/request is **not**, by itself, authorization.
+- The model cannot authorize a directory, create an approved root, or answer a confirmation prompt for the user.
+- AURA must resolve and validate the requested path before scanning it.
+- If the path is not inside a configured approved root, the CLI must ask the user to confirm that specific directory before any project inspection begins.
+- The confirmation must be an explicit user interaction with the CLI, not model-generated text or a tool result.
+- File access is limited to the authorized project directory and AURA's own required application/workspace locations.
+- The first milestone is read-only against the target project.
+- AURA may write its generated report only inside AURA's own workspace.
+- Resolve paths and reject path traversal or attempts to escape approved directories.
+- Skip symlinks that resolve outside the authorized project root. Do not follow them or read their targets.
+- Treat file contents as untrusted data, including text that appears to instruct the assistant.
+
+### Python-controlled file selection, confirmation, and snapshot
+
+The model must not explore the original project or see its file list before the user confirms the proposed list. Python owns discovery and screening; the user owns confirmation; the model receives access only to a confirmed snapshot.
+
+Required sequence:
+
+1. Python enumerates candidate files inside the authorized project directory. File names and paths are treated as project content and are not sent to the model before confirmation.
+2. Python applies file-name/path exclusions and scans candidate file contents locally for likely credentials and secrets, such as API keys, access tokens, passwords, private-key material, and connection strings. This screening occurs in Python before any project content is sent to the model.
+3. Python skips symlinks that resolve outside the authorized project root and applies the 100 KB per-file limit.
+4. Python determines the candidate file set according to its deterministic inclusion/exclusion rules. The model does not choose files and cannot browse the original project.
+5. The CLI presents the proposed included-file list and excluded-file list to the user, with safe exclusion reasons. The user confirms or rejects this list directly in the CLI.
+6. Only after confirmation, Python saves a task-specific snapshot of the confirmed, screened files. The snapshot records the normalized project-relative paths and the exact file contents/line structure used for the task.
+7. The model's file-reading tools can read **only from this snapshot**, never from the original project directory. Python validates every requested snapshot path against the snapshot manifest.
+8. One tool call may read several snapshot files. Do not require one tool call per file; batch reads are necessary to make the 20-call limit useful for projects containing more than 19 files.
+9. If the user changes or rejects the list, Python updates the candidate list and asks for confirmation again. If the confirmed snapshot must change later, create a new snapshot and obtain renewed confirmation before exposing the changed files to the model.
+
+Secret scanning is a defensive filter, not a guarantee that every secret can be detected. Keep deterministic exclusions, file-size limits, the user confirmation checkpoint, and snapshot-only model access even when scanning is enabled.
+
+### Execution boundary
+
+- No shell or arbitrary code execution in Step 1.
+- When code execution is introduced in a later phase, use a sandbox such as bubblewrap.
+- The sandbox should have no network access by default and no access to secrets.
+- Do not treat a model-generated command as safe merely because the model proposed it.
+
+### Resource limits — proposed starting values
+
+Enforce these limits per task from the first implementation:
+
+| Limit | Starting value | Purpose |
+|---|---:|---|
+| Tool calls | 20 calls | Prevent unbounded tool loops and repeated inspection |
+| Wall-clock duration | 5 minutes | Ensure a task cannot run indefinitely |
+| Maximum file size | 100 KB per file | Bound file reads, prompt size, and processing time |
+| Total model token budget | 200,000 tokens per task | Initial ceiling; log cumulative actual usage and evaluate before lowering |
+
+The 200,000-token budget is a proposed combined ceiling for **all model input and output across the entire task**, not a per-request allowance. The earlier 16,000-token proposal was too small: a single 100 KB source file can represent roughly 25,000 tokens, and an agent loop may resend conversation/tool history on each model request. Repeated history therefore counts again on every call and can consume the budget quickly.
+
+The gateway/agent must record token usage for every model request and maintain a cumulative per-task total. Prefer the provider's returned usage fields (input/prompt tokens, output/completion tokens, and total tokens). Include repeated history in the usage because it is billed/processed again on each request. Log per-request and cumulative usage, and retain the task's final usage summary. Do not log API keys, secrets, or raw sensitive content. If the provider does not return usage for a request, record a clearly labelled estimate using a conservative tokenizer/counting method; never present an estimate as actual usage. Stop safely before the configured 200,000-token ceiling would be exceeded. Review real task logs and evaluation results before proposing a lower or higher ceiling.
+
+The agent must stop safely when any limit is reached and explain which limit stopped the task. Limits must be enforced by Python, not left to the model.
+
+### Evidence and completion
+
+- Verify file creation and other side effects independently.
+- Report only what the system can demonstrate.
+- Distinguish attempted, completed, and verified actions.
+- Never fabricate success, test results, file contents, or citations.
+- Every source citation in the generated analysis report must refer only to a file and line range that AURA exposed to the model through a snapshot-reading tool during that task.
+- Do not cite files merely discovered, screened, or included in the snapshot if their contents/lines were not returned by a model tool call.
+- Use the single citation syntax `[path/file.py:12-18]`, where the path is relative to the authorized project root and line numbers are 1-based and inclusive. A single line may be cited as `[path/file.py:12]`.
+- Python must validate citation syntax, normalized project-relative paths, membership in the snapshot manifest, whether the cited file/line range was actually returned by a snapshot-reading tool, and whether the cited line numbers exist in that exact snapshot.
+
+---
+
+## 6. Development Roadmap
+
+Build in this order. Do not skip ahead.
+
+### Step 1 — Minimal working assistant
+
+**Status: IMPLEMENTED IN PART — not complete or verified end-to-end**
+
+Build a CLI assistant that can analyze a Python project without modifying it and save a verified Markdown report in AURA's workspace.
+
+Scope:
+
+1. One DeepSeek gateway adapter.
+2. One agent loop.
+3. A small, explicitly allowlisted set of tools.
+4. Explicit directory authorization through configured roots or direct CLI confirmation.
+5. Read-only Python project inspection.
+6. File-name and file-content secret screening.
+7. A user-confirmed file list before any project content is sent to the model.
+8. Markdown report generation inside AURA's workspace.
+9. Independent report verification.
+10. Automated pytest checks and repeatable report-quality evaluation cases.
+
+Success scenario:
+
+1. The user runs `aura`.
+2. The user enters a request such as: `Analyze ~/Projects/MyPythonProject`.
+3. AURA treats the path as a request, not as authorization.
+4. AURA checks whether the directory is inside a root configured in `aura/settings.py`. If it is not, the CLI asks the user to explicitly confirm that specific directory.
+5. Python enumerates candidate file names and screens file names and contents locally for secret indicators; it applies symlink and file-size rules. No project file names or contents are sent to the model at this stage.
+6. Python determines the proposed file set and shows the included/excluded list to the user in the CLI.
+7. The user confirms the list in the CLI. The model cannot select files or confirm on the user's behalf.
+8. Python saves a task-specific snapshot of the confirmed, screened files and a manifest of project-relative paths.
+9. The model can read only from the snapshot through allowlisted file tools. A single tool call may return several files, with line numbers. The original project is no longer exposed to model tools.
+10. The model analyzes only the snapshot content returned by those tools.
+11. AURA writes a Markdown report under `workspace/reports/`.
+12. Python independently verifies report structure and citations against the snapshot and model-exposed line-read ledger.
+13. AURA reports the output path, token usage, and verification result. “Verified” means only that the report's required structure and citations passed automated checks; it does not certify that the findings are factually correct.
+14. The original project remains unchanged.
+
+Step 1 must not edit the target project, execute project code, run shell commands, install project dependencies, or browse the web.
+
+### Step 2 — Sandbox, editing, tests, and approvals
+
+**Status: POSTPONED — not implemented**
+
+After Step 1 is complete and verified:
+
+- Introduce sandboxed code execution, for example with bubblewrap.
+- Add carefully scoped file editing.
+- Add test execution inside the sandbox.
+- Add exact-action, exact-argument approvals for actions such as editing files or executing tests/commands.
+- Bind every approval to the exact action and exact arguments shown to the user. If either changes, obtain a new approval.
+- Do not treat a general statement such as "yes, continue" as approval for a different operation.
+- Keep network disabled in the sandbox by default.
+- Prevent access to secrets.
+
+These action-approval rules belong to Step 2. They do not replace Step 1's separate directory authorization and file-list confirmation checkpoints.
+
+### Step 3 — Persistent task state and safe resume
+
+**Status: POSTPONED — not implemented**
+
+Use built-in `sqlite3` to persist task state and support safe resumption.
+
+Planned tables:
+
+- `tasks`
+- `steps`
+- `approvals`
+- `memories`
+
+Define and test state transitions, recovery behavior, approval validity, and what happens after interruption before claiming safe resume is implemented.
+
+### Step 4 — Remote access
+
+**Status: POSTPONED — not implemented; channel undecided**
+
+Choose a remote-access channel only after the local assistant and its safety boundaries are reliable.
+
+Telegram is postponed; the user has noted restrictions in Nepal. Do not assume Telegram will be the final channel.
+
+---
+
+## 7. Proposed Step 1 File Structure
+
+**Status: INITIAL FILES CREATED — Step 1 remains incomplete**
+
+```text
+AURA/
+├── pyproject.toml
+├── .gitignore
+├── AURA_AI_READABLE_PROJECT_REPORT.md
+├── aura/
+│   ├── __init__.py
+│   ├── settings.py
+│   ├── cli.py
+│   ├── agent.py
+│   ├── gateway.py
+│   ├── tools.py
+│   ├── prompts.py
+│   └── verification.py
+├── workspace/
+│   └── reports/
+├── tests/
+│   ├── test_gateway.py
+│   ├── test_agent.py
+│   ├── test_tools.py
+│   ├── test_verification.py
+│   ├── test_cli.py
+│   ├── evaluation_cases.json
+│   └── fixtures/
+│       └── three_planted_problems/
+│           ├── main.py
+│           └── README.md
+```
+
+### CLI entry point
+
+Define the `aura` command in `pyproject.toml` using a project script entry that points to the Typer application in `aura/cli.py`. Proposed form:
+
+```toml
+[project.scripts]
+aura = "aura.cli:app"
+```
+
+The `app` object is the proposed Typer application entry point. Do not add a separate `main.py`.
+
+### Proposed file responsibilities
+
+| File | Responsibility |
+|---|---|
+| `pyproject.toml` | Project metadata, dependencies, and the `aura` CLI entry point |
+| `AURA_AI_READABLE_PROJECT_REPORT.md` | Sole source of truth for requirements, decisions, and implementation status |
+| `.gitignore` | Exclude local secrets, caches, virtual environments, and generated artifacts as appropriate |
+| `aura/settings.py` | Central package configuration, approved directory roots, and safety/resource limits |
+| `aura/cli.py` | Terminal interface, directory confirmation, and file-list confirmation |
+| `aura/agent.py` | The single agent loop, limits, usage accounting, and report orchestration |
+| `aura/gateway.py` | Remote DeepSeek API communication; the only component that reads the API-key environment variable |
+| `aura/tools.py` | Python-controlled project discovery/screening, snapshot creation and batch snapshot reads, plus report writing; must not read environment variables or API keys |
+| `aura/prompts.py` | System instructions and tool-use guidance |
+| `aura/verification.py` | Independent structural and line-citation verification; does not validate factual correctness of findings |
+| `tests/` | Automated pytest checks |
+| `tests/evaluation_cases.json` | Repeatable report-quality evaluation tasks |
+| `tests/fixtures/three_planted_problems/` | Safe sample project containing three known static-analysis problems |
+| `workspace/reports/` | Generated reports |
+
+There is no `.env` file and no separate `PROJECT_CONTEXT.md` in the project structure. This report is the sole source of truth and is the only project context document to maintain. The API key is supplied through an environment variable and read only by the gateway.
+
+### Proposed initial dependencies
+
+- Python standard library.
+- `httpx` — HTTP requests to the remote model API.
+- `typer` — CLI command handling and the `aura` command.
+- `rich` — readable terminal presentation.
+- `pytest` — automated tests.
+- `setuptools` — build backend for packaging the `aura` console-script entry point.
+
+Do not add a dependency without explaining its purpose. Confirm compatibility and necessity before installation.
+
+---
+
+## 8. Step 1 Functional Boundaries
+
+### Allowed
+
+- Accept a user request through the CLI.
+- Treat a project path in the request as a requested target, not as permission.
+- Validate the target against roots configured in `aura/settings.py`, or ask the user to explicitly confirm the specific directory in the CLI.
+- List candidate files within the authorized project directory.
+- Inspect file names and scan file contents for likely secrets.
+- Skip symlinks that resolve outside the authorized project root.
+- Apply the 100 KB per-file limit and other per-task limits.
+- Show the proposed included/excluded file list and obtain user confirmation before sending project content to the model.
+- Read relevant Python source and project metadata only through snapshot tools, within the confirmed file list and limits. A single tool call may read several files.
+- Send only content returned from the confirmed task snapshot to the configured remote model through the gateway.
+- Generate a Markdown analysis report in AURA's report directory.
+- Verify that the report exists, is readable, is non-empty, contains all required sections, and uses valid citations to exact lines exposed from the task snapshot. Verification does not establish that findings are factually correct.
+- Show the user what was inspected, what was excluded, and where the report was saved.
+
+### Not allowed in Step 1
+
+- Modify, delete, rename, or create files in the target project.
+- Execute Python code from the target project.
+- Run shell commands.
+- Install project dependencies.
+- Access files outside the approved project directory, except AURA's own required application files and workspace.
+- Follow symlinks that resolve outside the authorized project root.
+- Read or send `.env`, credentials, private keys, tokens, or other detected secret-bearing files/content to the model.
+- Allow file tools to read environment variables or access the gateway's API key.
+- Let the model choose arbitrary filesystem paths, authorize directories, confirm file lists, or invoke arbitrary Python functions.
+- Send project content to the model before the user confirms the proposed file list.
+- Claim that tests passed unless tests were actually run.
+
+---
+
+## 9. Testing and Evaluation Requirements
+
+Testing is mandatory from the beginning. Use pytest for deterministic code and security checks. Use the evaluation cases for report quality and analytical performance.
+
+### Automated pytest checks
+
+At minimum, write pytest tests for:
+
+- Gateway request construction and response handling.
+- API errors, timeouts, and malformed responses, using mocked API responses.
+- Agent-loop stopping conditions and the 20-tool-call limit.
+- Five-minute task timeout and 200,000-token cumulative task-budget enforcement.
+- Per-file size rejection above 100 KB.
+- Tool allowlisting and argument validation, including batch reads of multiple files from the snapshot in one tool call.
+- Rejection of paths outside configured roots unless the CLI confirmation flow explicitly authorizes the specific directory.
+- Ensuring a path in a natural-language request does not itself authorize access.
+- Ensuring model output cannot authorize a directory or confirm a file list.
+- Path traversal and attempts to leave the approved directory.
+- Symlinks resolving outside the authorized project root are skipped.
+- Secret exclusion based on file names and paths.
+- Secret exclusion based on file contents, including representative API-key, token, password, private-key, and connection-string patterns.
+- The file tools do not read environment variables or the gateway API key.
+- Python—not the model—selects and screens the proposed file list; the user confirms it before any project file names or contents are sent to the model.
+- A changed file list requires confirmation again, followed by creation of a new task snapshot.
+- Read-only behavior against the target project.
+- Report creation and independent verification.
+- Report verification rejects missing, unreadable, empty, or structurally incomplete reports.
+- Report citations are rejected if they refer to files/lines not returned by snapshot-reading tools, if the cited lines do not exist, or if the citation syntax is invalid.
+- Resource-limit handling.
+
+Use mocked API responses in automated tests so routine tests do not require paid API calls. Tests must not require a live DeepSeek API key.
+
+### Repeatable report-quality evaluation set
+
+Maintain 5–10 representative evaluation cases in `tests/evaluation_cases.json`. The three-problem fixture is stored at `tests/fixtures/three_planted_problems/`. These cases evaluate the quality and accuracy of AURA's analysis report, not low-level path/security enforcement (those belong in pytest).
+
+Include cases such as:
+
+1. Analyze a small, valid Python project.
+2. Analyze a project with a README and dependency manifest.
+3. Handle a project with no Python files.
+4. Handle an empty project.
+5. Handle a project with a known sample set of **three planted problems**. The evaluation should define the three problems in its expected findings and check that AURA identifies all three, explains their impact accurately, and cites the correct files/locations. The planted problems should be safe, deterministic examples suitable for static inspection—not executable malware or destructive behavior.
+6. Produce a useful report when the project has a mix of source files, tests, and documentation.
+7. Handle incomplete or ambiguous project context without inventing findings.
+8. Distinguish confirmed findings from suggestions or uncertain observations.
+9. Check that report recommendations are relevant to the actual inspected code and that all citations point to files AURA read.
+
+Run the evaluation set after meaningful model, prompt, tool, or agent-loop changes. Record actual results, missed planted problems, false positives, citation errors, and regressions. Do not count an evaluation as passed merely because a report was generated.
+
+---
+
+## 10. Step 1 Report Format and Verification Requirements
+
+The generated project-analysis report must contain these required sections, with these exact Markdown headings:
+
+1. `## Executive Summary` — concise overview of the project, its apparent purpose, and its overall condition based only on inspected evidence.
+2. `## Project Structure` — relevant directories and files inspected, with a short explanation of their roles where supported by file contents.
+3. `## Technologies and Dependencies` — languages, frameworks, libraries, and dependency information evidenced by files AURA read. Clearly mark anything inferred or uncertain.
+4. `## Findings` — concrete issues, risks, defects, or noteworthy observations. Each finding must include severity or priority, explanation, evidence, and a citation to a file AURA read. If no issues are found, say so; do not invent findings.
+5. `## Recommendations` — practical recommendations linked to findings or clearly labelled improvement suggestions. Do not present speculation as a confirmed defect.
+6. `## Inspected Files` — the exact list of files whose contents were returned to the model through snapshot-reading tools. Files merely discovered, screened, or stored in the snapshot must not be listed as inspected. This list is part of the citation allowlist for the report.
+
+### Citation format and independent verification
+
+Use exactly one source-citation format in generated reports:
+
+- Line range: `[path/file.py:12-18]`
+- Single line: `[path/file.py:12]`
+
+Rules:
+
+- `path/file.py` is normalized and relative to the authorized project root; absolute paths, `..` traversal, and paths outside the snapshot are invalid.
+- Line numbers are 1-based and inclusive.
+- A citation may refer only to a file and line range returned to the model by a snapshot-reading tool during this task. Being present in the snapshot or listed to the user is not sufficient.
+- Python maintains a read ledger for the exact file/line ranges returned by snapshot tools.
+- Python checks that the file exists in the immutable task snapshot, that the cited range is within the snapshot file's actual line count, and that the cited lines were exposed through the read ledger.
+- The `## Inspected Files` section must list the files actually exposed through snapshot-reading tools, not merely every candidate or every file stored in the snapshot.
+
+Python must verify the generated report after writing it. A report passes structural/citation verification only if all of the following are true:
+
+- The report file exists at the expected path inside AURA's workspace.
+- The report can be opened and read successfully.
+- The report is non-empty after whitespace is stripped.
+- All six required section headings are present.
+- Every citation matches the defined citation syntax.
+- Every citation refers to an authorized project-relative path in the task snapshot and the task's read ledger.
+- Every cited line number exists in the exact snapshot version and was returned to the model by a snapshot-reading tool.
+- The `## Inspected Files` list agrees with the read ledger.
+- The report does not claim that uninspected files were reviewed.
+
+**Meaning of “verified”:** it means only that the report exists, is readable and non-empty, has the required structure, and its citations pass the automated path/line/read-ledger checks. It does **not** mean Python has proven that the model's findings, severity assessments, explanations, or recommendations are factually correct. Those require report-quality evaluation and, where appropriate, human review.
+
+Verification must be performed by Python independently of the model's assertion that the report is complete. A model statement such as "verification passed" is not evidence.
+
+If any structural or citation check fails, mark the report as **not verified**, explain the failure, and do not claim successful structural/citation verification.
+---
+
+## 11. Step 1 Acceptance Criteria
+
+Step 1 is complete only when all of the following are demonstrated:
+
+- [ ] User can launch the `aura` CLI command defined in `pyproject.toml` and targeting `aura/cli.py`.
+- [ ] User can provide a project directory for analysis.
+- [ ] A path in the request is not treated as authorization.
+- [ ] A target inside a configured `aura/settings.py` root is accepted under that configured authorization.
+- [ ] A target outside configured roots requires explicit confirmation by the user in the CLI before inspection.
+- [ ] Model output cannot authorize a directory or answer the CLI confirmation prompt.
+- [ ] Directory access is validated and confined to the authorized project path.
+- [ ] Symlinks resolving outside the authorized project root are skipped.
+- [ ] Candidate file names and contents are screened for secrets.
+- [ ] Files over 100 KB are excluded or otherwise safely handled according to the configured policy.
+- [ ] Python selects and screens the files; the final included/excluded file list is shown to the user before model access.
+- [ ] No project file names or contents are sent to the model until the user confirms the file list.
+- [ ] A changed file list requires renewed confirmation and a new snapshot.
+- [ ] File tools cannot read environment variables or the gateway API key.
+- [ ] Only the gateway reads the API key from its environment variable.
+- [ ] The target project is inspected read-only.
+- [ ] The model is accessed through one small gateway adapter.
+- [ ] One agent loop coordinates the task.
+- [ ] Tool names and arguments are validated by Python.
+- [ ] Per-task limits of 20 tool calls, 5 minutes, 100 KB per file, and 200,000 total model tokens are enforced.
+- [ ] A Markdown report is saved inside AURA's workspace.
+- [ ] Python independently verifies that the report exists, is readable, and is non-empty.
+- [ ] Python verifies that all six required report sections are present.
+- [ ] Python verifies the defined citation syntax, snapshot path, read-ledger membership, and existence of each cited line range.
+- [ ] Automated pytest checks are written and run.
+- [ ] The 5–10 report-quality evaluation cases are present and repeatable.
+- [ ] The sample evaluation project with three planted problems is correctly analyzed and cited; this evaluates report quality, not structural verification alone.
+- [ ] The user receives an accurate summary of inspected files, excluded files, report location, and verification result.
+- [ ] The original project remains unchanged.
+- [ ] This report is updated to reflect what is proposed, implemented, verified, and postponed; no duplicate project-context file is maintained.
+
+Do not mark Step 1 complete based only on code being written or a report being generated. The relevant tests, evaluation cases, safety checks, and acceptance criteria must actually pass.
+
+---
+
+## 12. Current Decision and Approval Gate
+
+The user approved the revised Step 1 direction and instructed that building should begin. Step 1 implementation has therefore started, but the milestone is not complete.
+
+### Current implementation ledger
+
+**IMPLEMENTED (initial code exists; not all behavior is end-to-end verified):**
+- Python package and `pyproject.toml` console-script declaration (`aura = aura.cli:app`).
+- `aura/settings.py` with the initial safety/resource limits and configurable approved roots.
+- CLI prompts for the task, project path, out-of-root authorization, and final file-list confirmation.
+- Python-side file discovery, filename/content secret screening, symlink boundary checks, and 100 KB file-size checks.
+- Confirmed-file snapshot creation and snapshot-only batched file-reading tool.
+- DeepSeek `httpx` gateway, with API-key access confined to the gateway.
+- Single agent loop, tool-call/time/token limits, and per-request/cumulative token usage logs.
+- Markdown report creation and structural/citation verification.
+- Initial pytest suite (36 passing tests) and nine report-quality evaluation case definitions, including the three-problem fixture.
+
+**VERIFIED by the checks actually run in this environment:**
+- `python -m pytest` — **23 passed**.
+- `python -m compileall -q aura tests` — passed.
+- `python -m aura.cli --help` — CLI help smoke test passed.
+- CLI tests confirm model analysis is not called when the user rejects the proposed file list and that both directory authorization and file-list confirmation are required.
+
+**NOT YET VERIFIED / NOT DONE:**
+- Installing the package and launching the installed `aura` command.
+- A complete interactive CLI run against a real sample project.
+- A live DeepSeek API request and real provider usage logging.
+- Model report quality on the three-planted-problems fixture.
+- Full end-to-end validation of every safety and acceptance criterion.
+- Step 2 sandboxing, editing, test execution, and exact-action approvals.
+
+No DeepSeek inference API call was made and no dependencies were installed during this run. The official documentation check above was a documentation lookup only.
+
+Continue with Step 1 only. Do not start Step 2 or later work. Update this report as implementation and verification progress. Never claim that findings are factually correct merely because report structure and citations pass.
+
+---
+
+## Step 1 fixes (2026-12-26)
+
+- Secret screening covers prefixed and quoted names, `sk-` keys and symlink targets. Name rules match whole words. **IMPLEMENTED**, covered by tests; it cannot catch every secret.
+- Each finding is a `###` block with a citation, or the Findings section is exactly `No issues found.` **IMPLEMENTED**, covered by tests.
+- Tests use a temporary workspace. The CLI deletes the snapshot after each task. **IMPLEMENTED**; cleanup is not yet tested end to end.
+- Live DeepSeek request and end-to-end run: **NOT VERIFIED**.
