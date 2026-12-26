@@ -3,7 +3,7 @@
 **Project name:** AURA  
 **Full name:** Autonomous Unified Reasoning Assistant  
 **Document purpose:** Authoritative, AI-readable project context for future AI assistants, coding agents, and human collaborators.  
-**Current status:** Step 1 implementation has begun. The package/gateway/CLI/agent/snapshot/verification code exists and has automated tests, plus a mocked-model-checked bundled-fixture evaluation runner; Step 1 is **not complete**. The provider was switched to Gemini (OpenAI-compatible endpoint); live Gemini runs were performed on two test folders with observed analysis misses (see verification ledger).  
+**Current status:** Step 1 implementation has begun. The package/gateway/CLI/agent/snapshot/verification code exists and has automated tests, plus a bundled-fixture evaluation runner; Step 1 is **not complete**. The provider is Gemini (OpenAI-compatible endpoint). Four live Gemini evaluation result files are recorded in `workspace/reports/` (scores and known limitations in section 12); 68 pytest tests passed in the latest verified run.  
 **Last updated:** 2026-12-26
 
 ---
@@ -108,9 +108,9 @@ These are either unnecessary for the first milestone or explicitly postponed.
 | Language | Python | Initial code implemented |
 | Database, later | Built-in `sqlite3` | Planned for persistence in Step 3; not implemented |
 | CLI | Typer + Rich | Initial CLI code implemented; installed `aura` command not yet tested |
-| HTTP client | httpx | Gateway implementation exists; live API call not yet tested |
-| Testing | pytest | Suite implemented; 54 tests passed in this environment |
-| Model provider | Google Gemini API (free tier access path) | Gateway code switched to Gemini OpenAI-compatible endpoint; live runs performed on two test folders (not a full Step 1 acceptance pass) |
+| HTTP client | httpx | Gateway uses `httpx`; live Gemini evaluation runs recorded in section 12 |
+| Testing | pytest | Suite implemented; 68 tests passed in the latest verified run |
+| Model provider | Google Gemini API (free tier access path) | Gateway uses Gemini OpenAI-compatible endpoint; live bundled-fixture evaluation results recorded in section 12 (not a full Step 1 acceptance pass) |
 | Model ID | `gemini-3.5-flash-lite` (configured in `aura/settings.py`) | Official Gemini docs were checked on 2026-12-26 for `gemini-3.8-flash`/OpenAI-compat details; current configured model is `gemini-3.5-flash-lite` and live runs used that configured setting |
 | Configuration | `aura/settings.py` | Updated for Gemini model/base URL/key env var |
 | Local model | None required | Use remote APIs |
@@ -132,7 +132,7 @@ Official references:
 - [Gemini 3.8 Flash model page](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash)
 - [Thought signatures](https://ai.google.dev/gemini-api/docs/thought-signatures)
 
-The gateway is implemented using `httpx` directly, without an additional SDK dependency. Live Gemini API runs were performed on two test folders (results recorded below); this is not full Step 1 acceptance verification.
+The gateway is implemented using `httpx` directly, without an additional SDK dependency. Live Gemini API runs were performed on bundled evaluation fixtures (results recorded in section 12); this is not full Step 1 acceptance verification.
 
 ### API key boundary
 
@@ -579,6 +579,43 @@ Step 1 is complete only when all of the following are demonstrated:
 - [ ] The original project remains unchanged.
 - [ ] This report is updated to reflect what is proposed, implemented, verified, and postponed; no duplicate project-context file is maintained.
 
+### Status check (2026-12-26; boxes above remain unchecked, Step 1 is not complete)
+
+| # | Acceptance criterion | Status | Evidence |
+|---:|---|---|---|
+| 1 | User can launch the `aura` CLI command defined in `pyproject.toml` and targeting `aura/cli.py` | met | `pyproject.toml:20` declares `aura = aura.cli:app`; `/tmp/opencode/aura-venv/bin/aura --help` smoke test passed (section 12); `tests/test_cli.py` invokes `cli.app` via `CliRunner`. |
+| 2 | User can provide a project directory for analysis | met | `aura/cli.py:24` prompts for the path; `tests/test_cli.py:19,44,66` supply a directory through CLI input. |
+| 3 | A path in the request is not treated as authorization | met | `aura/cli.py:27-37` calls `authorize_project_path` and requires explicit `YES` when outside configured roots; `tests/test_cli.py:8-46`, `tests/test_tools.py:14-30`. |
+| 4 | A target inside a configured `aura/settings.py` root is accepted under that configured authorization | met | `aura/tools.py:55-66`, `aura/cli.py:32` skip directory confirmation for inside-root paths; `tests/test_tools.py:24-30`, `tests/test_cli.py:49-68` exercise the inside-root flag. |
+| 5 | A target outside configured roots requires explicit confirmation by the user in the CLI before inspection | met | `aura/cli.py:32-37` requires `YES`; `tests/test_cli.py:24-46` verifies both directory and file-list confirmations, and `:8-21` verifies rejection stops analysis. |
+| 6 | Model output cannot authorize a directory or answer the CLI confirmation prompt | not yet checked | Enforced by structure (`aura/cli.py:27-53` reads confirmations from `typer.prompt` before `run_analysis`; `aura/agent.py:99-103` allowlists only `read_snapshot_files`), but no test feeds adversarial model output attempting to authorize a path or answer a prompt. |
+| 7 | Directory access is validated and confined to the authorized project path | met | `aura/tools.py:47-66,111-145,213-220,250-256`; `tests/test_tools.py:44-52,63-74,87-94,114-123`. |
+| 8 | Symlinks resolving outside the authorized project root are skipped | met | `aura/tools.py:131-143`; `tests/test_tools.py:44-52`, `tests/test_regressions.py:28-31`. |
+| 9 | Candidate file names and contents are screened for secrets | met | `aura/tools.py:69-108,149-189`; `tests/test_tools.py:33-41,105-111`, `tests/test_regressions.py:9-26`; screening is a defensive filter, not a guarantee. |
+| 10 | Files over 100 KB are excluded or otherwise safely handled according to the configured policy | met | `aura/settings.py:23`, `aura/tools.py:169-180`; `tests/test_tools.py:55-60,97-102`. |
+| 11 | Python selects and screens the files; the final included/excluded file list is shown to the user before model access | met | `aura/cli.py:39-45` prints `format_candidate_list(scan)` before confirmation; `tests/test_cli.py:8-21` asserts the model is not called before confirmation; `candidate_list` recorded in all four eval JSON files. |
+| 12 | No project file names or contents are sent to the model until the user confirms the file list | met | `aura/cli.py:45-53`; `tests/test_cli.py:8-21` confirms `run_analysis` is not called when confirmation is rejected (confirmed snapshot paths are sent only after confirmation, `aura/agent.py:39`). |
+| 13 | A changed file list requires renewed confirmation and a new snapshot | not yet checked | `aura/tools.py:207-223` creates a unique `task_id` snapshot and rejects changed/re-screened files (`tests/test_tools.py:87-94`); `aura/cli.py:45-52` confirms each run, but no test demonstrates renewed confirmation after a changed list within a task. |
+| 14 | File tools cannot read environment variables or the gateway API key | met | `aura/tools.py` never imports `os`/reads env; `tests/test_tools.py:77-84` source-inspects `aura.tools`; `aura/tools.py:250-264` restricts reads to the snapshot. |
+| 15 | Only the gateway reads the API key from its environment variable | met | Only `aura/gateway.py:77-79` calls `os.environ.get(settings.API_KEY_ENV)` (confirmed across `aura/`); `tests/test_gateway.py:10-40`, `tests/test_tools.py:77-84`. |
+| 16 | The target project is inspected read-only | not yet checked | Code only reads project files and writes snapshots/reports under `workspace` (`aura/tools.py:173,218-227`, `aura/agent.py:121-124`, `aura/cli.py:57-60`), but no test or live check hashes the original project before and after a task. |
+| 17 | The model is accessed through one small gateway adapter | met | `aura/gateway.py` `GeminiGateway` is the sole provider adapter used by `aura/agent.py:12,35`; `tests/test_gateway.py:10-64` verifies payload, auth, usage, and error redaction. |
+| 18 | One agent loop coordinates the task | met | `aura/agent.py:33-143` `run_analysis` is the single loop; `tests/test_agent.py:45-127` exercises it with fake gateways. |
+| 19 | Tool names and arguments are validated by Python | not yet checked | `aura/agent.py:99-103` allowlists `read_snapshot_files` and checks `paths`; `aura/tools.py:243-256` validates manifest paths (`tests/test_tools.py:63-74`), but no test sends a non-allowlisted tool name or malformed arguments through `run_analysis`. |
+| 20 | Per-task limits of 20 tool calls, 5 minutes, 100 KB per file, and 200,000 total model tokens are enforced | met | `aura/settings.py:21-24`; `tests/test_agent.py:62-127` covers time, token budget, and tool-call cap (using lowered/negative limits to trigger), `tests/test_tools.py:97-102` covers the 100 KB file limit. |
+| 21 | A Markdown report is saved inside AURA's workspace | met | `aura/settings.py:7-8`, `aura/agent.py:121-124`; `tests/test_agent.py:45-56`; live report files under `workspace/reports/` referenced in eval JSONs. |
+| 22 | Python independently verifies that the report exists, is readable, and is non-empty | met | `aura/verification.py:117-125` checks read failure and empty text; exercised by `tests/test_agent.py:45-56`, `tests/test_verification.py`, and live evaluation runs. |
+| 23 | Python verifies that all six required report sections are present | met | `aura/verification.py:9-16,126-128`; `tests/test_verification.py:56-64`. |
+| 24 | Python verifies the defined citation syntax, snapshot path, read-ledger membership, and existence of each cited line range | met | `aura/verification.py:132-165`; `tests/test_verification.py:6-89`, `tests/test_regressions.py:34-42`; live failures in `eval-run1.json`/`eval-run2.json` show checks rejecting bad quotes/citations. |
+| 25 | Automated pytest checks are written and run | met | Latest verified run: `68 passed in 0.41s` (section 12). |
+| 26 | The report-quality evaluation cases and bundled fixtures are present and repeatable via `scripts/run_evaluation.py` | met | 11 cases in `tests/evaluation_cases.json`, fixtures in `tests/fixtures/`, runner in `scripts/run_evaluation.py`; mocked-model checks in `tests/test_evaluation_runner.py`; four live result JSON files in `workspace/reports/`. |
+| 27 | The sample evaluation project with three planted problems is correctly analyzed and cited; this evaluates report quality, not structural verification alone | met | eval-05 `division-by-zero`, `mutable-default`, `broad-exception` found and verified 3/3 each in `eval-3x.json`, and 1/1 in each of `eval-run1.json`, `eval-run2.json`, `eval-run3.json` (keyword matcher only; not a factual-certainty guarantee). |
+| 28 | The user receives an accurate summary of inspected files, excluded files, report location, and verification result | not yet checked | `aura/cli.py:40,62-73` prints candidate lists, report path, files read, tool calls, tokens, and verification outcome; `tests/test_cli.py:49-68` checks verification-error printing, but no end-to-end test asserts all four items together. |
+| 29 | The original project remains unchanged | not yet checked | Same evidence gap as #16: no before/after hash or content comparison of the target project in tests or live-run records. |
+| 30 | This report is updated to reflect what is proposed, implemented, verified, and postponed; no duplicate project-context file is maintained | met | Section 12 records IMPLEMENTED, VERIFIED, NOT YET VERIFIED/NOT DONE, and section 6 records POSTPONED Step 2/3; no `PROJECT_CONTEXT.md` exists, and `ai_context/CURRENT_WORK.md` is a short handoff pointer that names this report as the source of truth. |
+
+Totals: **24 met, 0 not met, 6 not yet checked** (#6, #13, #16, #19, #28, #29). Step 1 remains **not complete** because six criteria are not yet checked and live analysis quality still has the known limitations recorded in section 12.
+
 Do not mark Step 1 complete based only on code being written or a report being generated. The relevant tests, evaluation cases, safety checks, and acceptance criteria must actually pass.
 
 ---
@@ -597,28 +634,46 @@ The user approved the revised Step 1 direction and instructed that building shou
 - Confirmed-file snapshot creation and snapshot-only batched file-reading tool.
 - Gemini `httpx` gateway (OpenAI-compatible), with API-key access confined to the gateway; assistant tool-call messages preserve returned extra fields (e.g. thought signatures) when sent back in history.
 - Single agent loop, tool-call/time/token limits, and per-request/cumulative token usage logs.
-- Markdown report creation and structural/citation verification, including quoted Findings code-block matching against cited snapshot lines and normalization of doubled `### ###` finding headings before verification.
-- Pytest suite (54 passing in latest run), 11 bundled synthetic fixtures with no bug-revealing comments or secrets, 11 report-quality evaluation case definitions, and `scripts/run_evaluation.py` (bundled fixtures only, 3 runs per case, sequential requests with configurable delay and 429/RESOURCE_EXHAUSTED backoff, local expected/extra-finding scoring).
+- Markdown report creation and structural/citation verification, including quoted Findings code-block matching against cited snapshot lines (with optional `N: ` prefixes that must match real line numbers), rejection of `...`, normalization of doubled `### ###` finding headings and exact `Severity`/`Priority`/`Explanation`/`Evidence`/`Citations` label headings into bold labels before verification.
+- Pytest suite (68 passing in latest verified run), 11 bundled synthetic fixtures with no bug-revealing comments or secrets, 11 report-quality evaluation case definitions, and `scripts/run_evaluation.py` (bundled fixtures only, 3 runs per case, sequential requests with configurable delay and 429/RESOURCE_EXHAUSTED backoff, local expected/extra-finding scoring).
 
 **VERIFIED by the checks actually run in this environment (2026-12-26, fresh `/tmp/opencode/aura-venv`):**
 - `python -m venv /tmp/opencode/aura-venv` + `pip install -e '.[dev]'` — completed (dev deps installed; console script build warning noted by pip/setuptools).
-- `/tmp/opencode/aura-venv/bin/python -m pytest` — **54 passed in 0.36s** (latest actual run after bundled fixtures, evaluation runner, and mocked-model tests).
-- `scripts/run_evaluation.py` — **VERIFIED with a mocked model only** (`tests/test_evaluation_runner.py`): all 11 case fixtures resolve inside `tests/fixtures/` and pass secret screening; runner performs 3 runs per case, reuses `authorize_project_path`/`scan_project`/`create_snapshot`/`run_analysis`/`verify_report`, sleeps between requests, backs off on HTTP 429/`RESOURCE_EXHAUSTED`, keeps case purposes and expected answers out of model input, and reports verified runs, expected bugs found/missed, and extra findings. No live API call was made.
+- `/tmp/opencode/aura-venv/bin/python -m pytest` — **68 passed in 0.39s** (latest actual run after prompt/verification updates and added tests).
+- `scripts/run_evaluation.py` — **VERIFIED with a mocked model** (`tests/test_evaluation_runner.py`): all 11 case fixtures resolve inside `tests/fixtures/` and pass secret screening; runner performs 3 runs per case, reuses `authorize_project_path`/`scan_project`/`create_snapshot`/`run_analysis`/`verify_report`, sleeps between requests, backs off on HTTP 429/`RESOURCE_EXHAUSTED`, keeps case purposes and expected answers out of model input, and reports verified runs, expected bugs found/missed, and extra findings.
 - `/tmp/opencode/aura-venv/bin/aura --help` — CLI help smoke test passed.
 - Gemini switch verified in code/config: `aura/settings.py` uses `MODEL_NAME="gemini-3.5-flash-lite"`, `API_BASE_URL="https://generativelanguage.googleapis.com/v1beta/openai"`, `API_KEY_ENV="GEMINI_API_KEY"`; gateway uses Gemini OpenAI-compatible endpoint and preserves tool-call message extra fields for history round-trip.
 - Official Gemini docs checked (OpenAI compatibility, function calling/thought signatures, Gemini 3.8 Flash model page): no gateway/code mismatch identified that required a code change for the checked endpoint/tool-calling shape.
-- Live Gemini runs (user-reported): run on two test folders completed and produced reports. Observed misses: one run missed the division-by-zero issue; another run missed `last_orders` with `count 0`.
-- Verification behavior updated in code/tests: quoted code blocks under Findings must match consecutive cited snapshot lines (indentation ignored), and doubled `### ###` finding headings are normalized to `###` before verification.
+- Verification behavior updated in code/tests: quoted code blocks under Findings must match consecutive cited snapshot lines (indentation ignored), `N: ` line-number prefixes are accepted only when every quoted line has one and each number matches its real line number in the cited range, `...` is rejected, and doubled `### ###` finding headings plus exact `Severity`/`Priority`/`Explanation`/`Evidence`/`Citations` label headings are normalized before verification.
+
+### Live bundled-fixture evaluation scores (from `workspace/reports/*.json`)
+
+All four JSON files are present and structurally complete (11 cases each; 1 run per case in `eval-run1.json`, `eval-run2.json`, `eval-run3.json`, and 3 runs per case in `eval-3x.json`, 33 runs total). HTTP 503 runs are counted as **untested, not failed**; expected-bug scores below are computed over completed, non-503 runs, so they can differ from the raw `runs_total` denominators in the JSON. "Verified" means required structure and citations passed Python checks, not factual correctness. These live runs were made by the user; no live API call was made during this documentation update.
+
+| Result file | Runs | Verified | Failed verification | Untested (HTTP 503) | Expected findings found (completed non-503 runs) |
+|---|---:|---:|---:|---:|---:|
+| `eval-run1.json` | 11 | 9/11 | 2 (eval-10, eval-11: quoted code block did not match cited lines) | 0 | 9/11 |
+| `eval-run2.json` | 11 | 9/11 | 2 (eval-08, eval-09: `Finding has no citation` from `###` label headings) | 0 | 11/11 |
+| `eval-run3.json` | 11 | 11/11 | 0 | 0 | 10/11 |
+| `eval-3x.json` | 33 | 30/33 | 0 | 3 (eval-07 run 3, eval-08 run 1, eval-09 run 1) | 27/31 |
+
+Per-case expected findings where a miss or untested run occurred:
+- `eval-run1.json`: eval-08 `division-by-zero` 0/1; eval-10 `count-zero-slicing` 0/1. All eval-05 (3/3), eval-09 (1/1), eval-10 remaining (3/3), and eval-11 (2/2) matched.
+- `eval-run2.json`: all expected findings matched 11/11; no extra findings from failed core checks, but heading-label artifacts appeared as extra findings in eval-08 and eval-09.
+- `eval-run3.json`: eval-10 `count-zero-slicing` 0/1; all other expected findings matched 10/10.
+- `eval-3x.json`: eval-05 `division-by-zero`, `mutable-default`, `broad-exception` 3/3 each; eval-08 `division-by-zero` 2/2 completed (1 untested 503); eval-09 `unhandled-split` 2/2 completed (1 untested 503); eval-10 `discount-math`, `remove-while-looping`, `is-for-strings` 3/3 each and `count-zero-slicing` 0/3; eval-11 `ssrf` 2/3 and `stale-retry-error` 3/3; eval-07 had 2 verified and 1 untested 503; eval-01/02/03/04 had no expected findings (all 3 runs verified each).
+
+**Known limitations observed in the live results:**
+1. `last_orders` with `count=0` is often missed: eval-10 `count-zero-slicing` matched 0/1 in `eval-run1.json`, 1/1 in `eval-run2.json`, 0/1 in `eval-run3.json`, and 0/3 in `eval-3x.json` (found 1 of 6 completed runs, missed 5).
+2. False crash findings on empty dictionaries passed verification, because verification checks citations and quotes, not truth: for example, `total_units({})` returns `0` (`sum({}.values())`), yet verified reports claimed empty-dictionary crashes in eval-01 of `eval-run3.json` ("Zero-argument or empty dictionary crash in total_units", `[inventory.py:6-7]`) and `eval-3x.json` ("TypeError on empty inventory summation", "total_units crashes on empty inventory dictionaries", `[inventory.py:6-7]`).
+3. Low-value findings about wrong argument types still appear, despite the prompt's realistic-input rule: e.g. "Unhandled Edge Inputs and Type Vulnerabilities in `total_units` and `add_item`" (`eval-run2.json`, eval-01), "Unvalidated Non-String Input Causing Type Error" (`eval-run2.json`, eval-06), "Missing input type and key validation in `add_item` and `total_units`" (`eval-run3.json`, eval-01), "TypeError on non-string input in greet and shout" (`eval-run3.json`, eval-06), and "TypeError on non-string inputs in greet and shout functions" / "TypeError on non-string input in greet" (`eval-3x.json`, eval-06).
 
 **NOT YET VERIFIED / NOT DONE:**
 - Full Step 1 acceptance criteria end-to-end.
-- Reliable model analysis quality (misses were observed in live runs).
-- Broader live-run validation beyond the two reported test folders.
-- Model report quality on the three-planted-problems, shop, and SSRF/stale-retry fixtures in live runs (only mocked-model behavior is verified so far).
+- Reliable model analysis quality (misses and false positives are recorded above).
+- Live re-evaluation after the most recent prompt/verification changes; the latest pytest suite passes (68 tests), but no new live API call was made for those changes.
 - Full end-to-end validation of every safety and acceptance criterion.
 - Step 2 sandboxing, editing, test execution, and exact-action approvals.
-
-Live Gemini runs were performed on two test folders (user-reported) and are recorded above; no additional live API call was made during this documentation-only update.
 
 Continue with Step 1 only. Do not start Step 2 or later work. Update this report as implementation and verification progress. Never claim that findings are factually correct merely because report structure and citations pass.
 
@@ -630,4 +685,4 @@ Continue with Step 1 only. Do not start Step 2 or later work. Update this report
 - Each finding is a `###` block with a citation, or the Findings section is exactly `No issues found.` **IMPLEMENTED**, covered by tests.
 - Tests use a temporary workspace. The CLI deletes the snapshot after each task. **IMPLEMENTED**; cleanup is not yet tested end to end.
 - Live Gemini runs on two test folders: **VERIFIED (limited, user-reported)** — completed and produced reports; one run missed the division-by-zero issue, another missed `last_orders` with `count 0`. Full end-to-end/acceptance verification remains incomplete.
-- Bundled evaluation fixtures and `scripts/run_evaluation.py`: **IMPLEMENTED and VERIFIED with a mocked model** (54 pytest tests passed); no live model evaluation has been run.
+- Bundled evaluation fixtures and `scripts/run_evaluation.py`: **IMPLEMENTED and VERIFIED with a mocked model and with live runs**; scores from `eval-run1.json`, `eval-run2.json`, `eval-run3.json`, and `eval-3x.json` are recorded in section 12, with HTTP 503 runs counted as untested and three known limitations listed there. Latest pytest suite: **68 passed**.
