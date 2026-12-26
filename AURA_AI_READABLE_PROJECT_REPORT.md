@@ -689,36 +689,33 @@ Step 1 is complete. Do not start Step 2 without explicit approval; start with th
 
 ---
 
-## 13. Step 2 plan (awaiting user OK; no Step 2 code or installs yet)
+## 13. Step 2 plan (item 1 sandbox in progress; no editing/CLI code yet)
 
-Step 2 adds sandboxed file editing, test execution, and exact-action approvals. Start with the sandbox.
+Step 2 adds sandboxed file editing, test execution, and exact-action approvals. Only item 1 (the sandbox) is built here.
 
 ### Sandbox feasibility check (2026-12-26, read-only, no installs)
-- Installed: `/usr/bin/bwrap` (`bubblewrap 0.11.1`), Ubuntu kernel `Linux 7.0.0-48-generic`, unprivileged uid `1000`.
-- Smoke test 1: `bwrap --clearenv --unshare-net --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 --ro-bind /bin /bin --dev /dev --proc /proc -- /bin/sh -c '...'` -> `sandbox-ok`, `no-home-bind`, `env-count=1` (shell's own `PWD` only), `net-routes=1` (header only, no routes).
-- Smoke test 2: added `--unshare-user` -> `user-net-ok`, `routes=0`.
-- No `$HOME`, `/home`, `/root`, or `GEMINI_API_KEY` was bound or exposed; no packages installed and no live API call made. Bubblewrap works here for unprivileged, network-isolated, secret-free sandboxes.
+- Installed: `/usr/bin/bwrap` (`bubblewrap 0.11.1`), `/usr/bin/systemd-run`, Ubuntu kernel `Linux 7.0.0-48-generic`, unprivileged uid `1000`. `bwrap --help` confirms **no `--rlimit-*` flags**.
+- `bwrap --clearenv --unshare-user --unshare-net --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 --ro-bind /bin /bin --dev /dev --proc /proc -- ...` -> `user-net-ok`, `routes=0`, no `$HOME`/`/root`/API key bound.
+- `systemd-run --user --scope` works (`degraded` user manager is usable): plain scope exit propagation verified (`exit 7`), `systemctl --user kill <unit>` kills the whole scope (`143`), `MemoryMax=32M` + `MemorySwapMax=0` OOM-kills a 100 MB touched allocation (`137`; without `MemorySwapMax=0` the process just swaps), and `TasksMax=4` stops thread creation (`RuntimeError`).
+- No packages installed and no live API call made.
 
-### Safety rules and how each will be tested (mocked-model pytest, no live API)
+### Safety rules and how each will be tested (no skipped tests, no live API)
 | Rule | Planned enforcement | Test that fails if broken |
 |---|---|---|
-| 1. Sandboxed runs use a temporary copy; original never writable in sandbox | Python copies the confirmed project into a fresh temp workdir and bind-mounts only that copy writable (`--bind <temp-copy> <temp-copy>`); the original is not writable in the sandbox (read-only bind or not mounted). Only Python applying an approved exact diff outside the sandbox can change the original. | Mocked-model sandboxed command tries to write to the original path and to the temp copy: write to original fails (`EROFS`/`ENOENT`) and original SHA-256 tree is unchanged while the temp copy write succeeds; then only an approved diff changes the original. |
-| 2. Refuse diff if original changed after approval | Record SHA-256 of every original file plus the file list at approval time; recompute and compare immediately before applying the exact diff; any mismatch aborts with no writes and requires renewed confirmation. | Approve a diff, then modify an unrelated file (or the target file) in the original; apply refuses, leaves the original exactly as post-tamper (no diff written), and demands re-confirmation. With an unchanged original the same diff applies cleanly. |
-| 3. Time, memory, process, and output limits | Wall-clock and CPU timeout (`subprocess` timeout + `--rlimit-cpu`), memory cap (`--rlimit-as`/`--rlimit-data`), process cap (`--rlimit-nproc`), bounded stdout/stderr byte cap, and `--die-with-parent`. | Parametrized mocked commands: sleep/infinite loop hits wall/CPU limit, allocation bomb hits memory limit, fork loop hits process limit, large stdout hits output cap; each terminates within caps with no orphan process. |
-| 4. If bwrap fails, stop; never run code unsandboxed | Fail-closed adapter raises on missing `bwrap`, launch error, or sandbox setup failure and CLI exits with code 1; no fallback to direct `subprocess`, `shell=True`, or unsandboxed exec anywhere. | Monkeypatch bwrap launch to raise `FileNotFoundError` / setup error; assert a spy on direct execution is never called, task stops with exit code 1, and no file changed. |
+| 1. Sandboxed runs use a temporary copy; original never mounted, even read-only | Python copies only screened, confirmed regular files into a fresh temp workdir; bwrap binds only that copy writable (`--bind <copy> <copy>`). The original project path is **never mounted** in the sandbox. | Real bwrap run where Python tries to write/read the original path (`ENOENT`) while writing inside the temp copy succeeds; original hash tree unchanged. |
+| 2. Copy only screened, confirmed files, without following symlinks | `copy_confirmed_files()` validates relative paths, refuses symlink components and secret filenames (such as `.env`), re-screens every file's content with `aura.tools` secret rules, enforces `MAX_FILE_BYTES`, and writes `.aura-sandbox-copy` provenance; `run_sandboxed()` refuses folders lacking that marker. | Symlink, `.env`, secret content, oversized file, and plain folder each raise `SandboxError`; clean confirmed files copy byte-for-byte with no symlinks. |
+| 3. Time, memory, process, and output limits; kill whole run | `systemd-run --user --scope -p MemoryAccounting=yes -p MemoryMax=... -p MemorySwapMax=0 -p TasksMax=... --unit=<uuid>.scope` wraps bwrap; Python enforces a wall-clock deadline and streamed output byte cap, then kills the whole scope with `systemctl --user kill --kill-who=all -s SIGKILL <unit>` in `finally` (including Ctrl+C). | Real bwrap tests with small limits: 32 MB allocation killed (`137`), `TasksMax=4` blocks 20 threads, SIGTERM-ignoring code stopped on 1 s timeout, 256-byte output cap kills a noisy command, and a detached background child with closed output does not survive; scope inactive. |
+| 4. If bwrap or scope fails, stop; never run unsandboxed | Fail-closed: require `systemd-run`, `systemctl`, and `bwrap`; minimal `Popen` env (only what `systemd-run --user` needs), `stdin=DEVNULL`, raise `SandboxError` on launch/setup failure; no fallback direct `subprocess` or `shell=True` anywhere. | Monkeypatch missing `bwrap`/launch failure; assert `SandboxError` and no unwrapped command execution. |
+| 5. Screen untrusted sandbox output before the model | All captured stdout/stderr is decoded with replacement and passed through `aura.tools` secret-content patterns (including unquoted config secrets); any match replaces the entire output with a redaction marker and sets `redacted=True`. | Sandboxed command prints `sk-...` and `export GEMINI_API_KEY=...`; assert `redacted=True` and no secret text in returned output. |
+| PID/IPC isolation | `--unshare-pid --unshare-ipc --new-session` | Sandboxed code cannot see or `os.kill` a host `sleep`; a fake `GEMINI_API_KEY` in host process environ is invisible in every visible `/proc/*/environ`, and stdin is empty. |
 | No network | `--unshare-net --unshare-user` | Sandboxed Python attempts a socket connection to `1.1.1.1:443`; must fail with `OSError`. |
-| No secrets or home access | `--clearenv`, minimal `--ro-bind` system roots only, no `$HOME`/`/root`/API key | Sandboxed Python reads `os.environ.get("GEMINI_API_KEY")` -> `None` and `Path.home()` / `/home` / `/root` -> `FileNotFoundError`/empty. |
-| Sandbox bind scope | Only the temp copy is writable; system roots are `--ro-bind`, scratch is `--tmpfs` | Write to `/tmp/escape` and `/etc` fails; write inside the temp copy succeeds. |
-| Symlink escape blocked | Existing `aura.tools` resolved-path confinement plus sandbox bind scope | Symlink inside the temp copy pointing outside is rejected; no outside file is read or written. |
-| No arbitrary commands | Python builds fixed argv (no `shell=True`) and allowlists executables | Mocked model requesting `rm`, `bash -c`, or extra flags is rejected before `bwrap` runs. |
-| Cleanup | Temp copy and sandbox dirs removed in `finally` | Hash/test that no temp copy or sandbox files remain after success or failure. |
-| Exact edit approval | Model proposes structured diff; Python checks target path, secret screening, size limits, then user types `YES` | Rejected approval leaves original hashes unchanged; unauthorized, secret-containing, or oversized edits rejected; model output `YES` cannot self-approve. |
-| Approved edits only change intended files | Apply unified diff atomically to the original outside the sandbox after rule 2's hash recheck; log before/after hashes | Hash tree differs only in the approved file(s), with expected content and a recorded hash change. |
-| Test execution confined and bounded | Allowlisted `python -m pytest` runs on the temp copy inside bwrap with fixed args, all rule 3 limits, no network/secrets | Passing fixture suite reports pass; failing suite reports failure without modifying original; timeout/memory/process/output caps stop safely. |
-| Renewed confirmation on changed file list | Re-scan and re-confirm before exposing changed files or applying edits | Adding a file after approval forces renewed confirmation; rejection stops with no model call or edit. |
+| No secrets or home access in sandbox | `--clearenv`, minimal `--ro-bind` system roots, no `$HOME`/`/root`/API key | Sandboxed Python observes `GEMINI_API_KEY` absent and `/home` absent. |
+| Sandbox bind scope and cleanup | Only temp copy writable; system roots `--ro-bind`, `/tmp` `--tmpfs`, `--die-with-parent`; `copy_confirmed_files()` removes its destination on screening failure, callers remove the temp copy in `finally` in later items, and `_kill_scope` always runs in `finally` | Write to `/tmp/escape` and `/etc` fails; failed screening leaves no partial copy. |
+| No arbitrary commands | Python builds fixed argv (no `shell=True`) and allowlists executables in later items | Mocked model requesting `rm` or `bash -c` is rejected before `bwrap` runs. |
+| *(Later items, not built now)* Exact edit approval, pre-apply hash recheck, bounded pytest on temp copy, renewed confirmation | Structured diff + `YES` approval + approval-time SHA-256 recheck before touching original | Rejected approval and changed original leave hashes unchanged; approved diff changes only intended file(s); pytest caps stop safely; changed file list forces re-confirmation. |
 
-### Order of work after approval
-1. Implement the fail-closed bwrap sandbox adapter (temp-copy only, no network/secrets, all four limits) and its mocked-model pytest safety tests.
-2. Add structured edit proposals, exact-diff approval gates, approval-time SHA-256 recording, pre-apply hash recheck, and safe apply/hash logging.
-3. Add allowlisted sandboxed test execution on the temp copy with bounded result reporting.
-4. Wire the CLI approval flow and confirm Step 2 acceptance criteria before claiming completion.
+### Order of work
+1. **Built now (item 1):** `aura/sandbox.py` + `tests/test_sandbox.py` — temp-copy creation, real bwrap/systemd-run limits, fail-closed launch, output secret screening, and real harmless limit tests.
+2. *(Not started)* Structured edit proposals, exact-diff approval gates, approval-time SHA-256 recording, and pre-apply hash recheck.
+3. *(Not started)* Allowlisted sandboxed test execution on the temp copy with bounded result reporting.
+4. *(Not started)* CLI approval flow and Step 2 acceptance criteria.

@@ -1,6 +1,6 @@
 # Current work and next steps (for AI assistants)
 
-Source of truth: `AURA_AI_READABLE_PROJECT_REPORT.md`. Step 1 is **complete** (30/30 criteria met, known limitations retained in section 12); Step 2 is planned in section 13 and awaiting user OK — no Step 2 code or installs yet.
+Source of truth: `AURA_AI_READABLE_PROJECT_REPORT.md`. Step 1 is **complete** (30/30 criteria met, known limitations retained in section 12); Step 2 item 1 (sandbox: `aura/sandbox.py`, `tests/test_sandbox.py`) is built per section 13; editing/CLI features are not started.
 
 ## What we are doing
 Building AURA's first milestone: a small, read-only Python project-analysis CLI. The LLM proposes tool calls; Python owns directory authorization, secret screening, confirmed file lists, immutable snapshots, tool validation, resource limits, usage accounting, and independent structural/citation verification. Provider is Gemini via its OpenAI-compatible endpoint (`aura/gateway.py`, the only component that reads `GEMINI_API_KEY`).
