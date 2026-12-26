@@ -3,7 +3,7 @@
 **Project name:** AURA  
 **Full name:** Autonomous Unified Reasoning Assistant  
 **Document purpose:** Authoritative, AI-readable project context for future AI assistants, coding agents, and human collaborators.  
-**Current status:** Step 1 implementation has begun. The package/gateway/CLI/agent/snapshot/verification code exists and has automated tests, but Step 1 is **not complete**. The provider was switched to Gemini (OpenAI-compatible endpoint); live Gemini runs were performed on two test folders with observed analysis misses (see verification ledger).  
+**Current status:** Step 1 implementation has begun. The package/gateway/CLI/agent/snapshot/verification code exists and has automated tests, plus a mocked-model-checked bundled-fixture evaluation runner; Step 1 is **not complete**. The provider was switched to Gemini (OpenAI-compatible endpoint); live Gemini runs were performed on two test folders with observed analysis misses (see verification ledger).  
 **Last updated:** 2026-12-26
 
 ---
@@ -109,7 +109,7 @@ These are either unnecessary for the first milestone or explicitly postponed.
 | Database, later | Built-in `sqlite3` | Planned for persistence in Step 3; not implemented |
 | CLI | Typer + Rich | Initial CLI code implemented; installed `aura` command not yet tested |
 | HTTP client | httpx | Gateway implementation exists; live API call not yet tested |
-| Testing | pytest | Initial suite implemented; 36 tests passed in this environment |
+| Testing | pytest | Suite implemented; 54 tests passed in this environment |
 | Model provider | Google Gemini API (free tier access path) | Gateway code switched to Gemini OpenAI-compatible endpoint; live runs performed on two test folders (not a full Step 1 acceptance pass) |
 | Model ID | `gemini-3.5-flash-lite` (configured in `aura/settings.py`) | Official Gemini docs were checked on 2026-12-26 for `gemini-3.8-flash`/OpenAI-compat details; current configured model is `gemini-3.5-flash-lite` and live runs used that configured setting |
 | Configuration | `aura/settings.py` | Updated for Gemini model/base URL/key env var |
@@ -339,17 +339,31 @@ AURA/
 │   └── verification.py
 ├── workspace/
 │   └── reports/
+├── scripts/
+│   ├── __init__.py
+│   └── run_evaluation.py
 ├── tests/
 │   ├── test_gateway.py
 │   ├── test_agent.py
 │   ├── test_tools.py
 │   ├── test_verification.py
 │   ├── test_cli.py
+│   ├── test_regressions.py
+│   ├── test_evaluation_runner.py
+│   ├── conftest.py
 │   ├── evaluation_cases.json
 │   └── fixtures/
-│       └── three_planted_problems/
-│           ├── main.py
-│           └── README.md
+│       ├── small_valid_python_project/
+│       ├── readme_and_dependencies/
+│       ├── no_python_files/
+│       ├── empty_project/
+│       ├── three_planted_problems/
+│       ├── mixed_project_files/
+│       ├── ambiguous_project_context/
+│       ├── findings_versus_suggestions/
+│       ├── citation_quality/
+│       ├── shop_example/
+│       └── ssrf_stale_retry/
 ```
 
 ### CLI entry point
@@ -378,8 +392,9 @@ The `app` object is the proposed Typer application entry point. Do not add a sep
 | `aura/prompts.py` | System instructions and tool-use guidance |
 | `aura/verification.py` | Independent structural and line-citation verification; does not validate factual correctness of findings |
 | `tests/` | Automated pytest checks |
-| `tests/evaluation_cases.json` | Repeatable report-quality evaluation tasks |
-| `tests/fixtures/three_planted_problems/` | Safe sample project containing three known static-analysis problems |
+| `tests/evaluation_cases.json` | 11 repeatable report-quality evaluation cases with bundled fixture paths and local expected-finding matchers |
+| `tests/fixtures/` | 11 synthetic, secret-free fixture projects (no bug-revealing comments); includes `three_planted_problems/`, `shop_example/`, and `ssrf_stale_retry/` |
+| `scripts/run_evaluation.py` | User-run evaluation harness: bundled fixtures only, 3 runs per case, rate-limit delays/backoff, local expected/extra-finding scoring, reuses `aura.tools`, `aura.agent`, and `aura.verification` |
 | `workspace/reports/` | Generated reports |
 
 There is no `.env` file and no separate `PROJECT_CONTEXT.md` in the project structure. This report is the sole source of truth and is the only project context document to maintain. The API key is supplied through an environment variable and read only by the gateway.
@@ -465,7 +480,7 @@ Use mocked API responses in automated tests so routine tests do not require paid
 
 ### Repeatable report-quality evaluation set
 
-Maintain 5–10 representative evaluation cases in `tests/evaluation_cases.json`. The three-problem fixture is stored at `tests/fixtures/three_planted_problems/`. These cases evaluate the quality and accuracy of AURA's analysis report, not low-level path/security enforcement (those belong in pytest).
+Maintain representative evaluation cases in `tests/evaluation_cases.json` (currently 11 cases, each with a `fixture_path` under `tests/fixtures/`). Bundled fixtures include `three_planted_problems/`, `shop_example/` (discount math, `count=0` slicing, removing while looping, `"is"` for strings), and `ssrf_stale_retry/` (user-controlled fetch target and stale retry error). Expected-finding matchers are stored in the JSON for local scoring only; `scripts/run_evaluation.py` sends a fixed neutral task to the model and never sends cases' purposes or expected answers. These cases evaluate the quality and accuracy of AURA's analysis report, not low-level path/security enforcement (those belong in pytest).
 
 Include cases such as:
 
@@ -558,7 +573,7 @@ Step 1 is complete only when all of the following are demonstrated:
 - [ ] Python verifies that all six required report sections are present.
 - [ ] Python verifies the defined citation syntax, snapshot path, read-ledger membership, and existence of each cited line range.
 - [ ] Automated pytest checks are written and run.
-- [ ] The 5–10 report-quality evaluation cases are present and repeatable.
+- [ ] The report-quality evaluation cases and bundled fixtures are present and repeatable via `scripts/run_evaluation.py`.
 - [ ] The sample evaluation project with three planted problems is correctly analyzed and cited; this evaluates report quality, not structural verification alone.
 - [ ] The user receives an accurate summary of inspected files, excluded files, report location, and verification result.
 - [ ] The original project remains unchanged.
@@ -582,23 +597,24 @@ The user approved the revised Step 1 direction and instructed that building shou
 - Confirmed-file snapshot creation and snapshot-only batched file-reading tool.
 - Gemini `httpx` gateway (OpenAI-compatible), with API-key access confined to the gateway; assistant tool-call messages preserve returned extra fields (e.g. thought signatures) when sent back in history.
 - Single agent loop, tool-call/time/token limits, and per-request/cumulative token usage logs.
-- Markdown report creation and structural/citation verification, including quoted Findings code-block matching against cited snapshot lines and rejection of doubled `### ###` finding headings.
-- Pytest suite (41 passing in latest run) and nine report-quality evaluation case definitions, including the three-problem fixture.
+- Markdown report creation and structural/citation verification, including quoted Findings code-block matching against cited snapshot lines and normalization of doubled `### ###` finding headings before verification.
+- Pytest suite (54 passing in latest run), 11 bundled synthetic fixtures with no bug-revealing comments or secrets, 11 report-quality evaluation case definitions, and `scripts/run_evaluation.py` (bundled fixtures only, 3 runs per case, sequential requests with configurable delay and 429/RESOURCE_EXHAUSTED backoff, local expected/extra-finding scoring).
 
 **VERIFIED by the checks actually run in this environment (2026-12-26, fresh `/tmp/opencode/aura-venv`):**
 - `python -m venv /tmp/opencode/aura-venv` + `pip install -e '.[dev]'` — completed (dev deps installed; console script build warning noted by pip/setuptools).
-- `/tmp/opencode/aura-venv/bin/python -m pytest -q` / `pytest` — **41 passed in 0.15s** (latest actual run after verification updates).
+- `/tmp/opencode/aura-venv/bin/python -m pytest` — **54 passed in 0.36s** (latest actual run after bundled fixtures, evaluation runner, and mocked-model tests).
+- `scripts/run_evaluation.py` — **VERIFIED with a mocked model only** (`tests/test_evaluation_runner.py`): all 11 case fixtures resolve inside `tests/fixtures/` and pass secret screening; runner performs 3 runs per case, reuses `authorize_project_path`/`scan_project`/`create_snapshot`/`run_analysis`/`verify_report`, sleeps between requests, backs off on HTTP 429/`RESOURCE_EXHAUSTED`, keeps case purposes and expected answers out of model input, and reports verified runs, expected bugs found/missed, and extra findings. No live API call was made.
 - `/tmp/opencode/aura-venv/bin/aura --help` — CLI help smoke test passed.
 - Gemini switch verified in code/config: `aura/settings.py` uses `MODEL_NAME="gemini-3.5-flash-lite"`, `API_BASE_URL="https://generativelanguage.googleapis.com/v1beta/openai"`, `API_KEY_ENV="GEMINI_API_KEY"`; gateway uses Gemini OpenAI-compatible endpoint and preserves tool-call message extra fields for history round-trip.
 - Official Gemini docs checked (OpenAI compatibility, function calling/thought signatures, Gemini 3.8 Flash model page): no gateway/code mismatch identified that required a code change for the checked endpoint/tool-calling shape.
 - Live Gemini runs (user-reported): run on two test folders completed and produced reports. Observed misses: one run missed the division-by-zero issue; another run missed `last_orders` with `count 0`.
-- Verification behavior updated in code/tests: quoted code blocks under Findings must match consecutive cited snapshot lines (indentation ignored), and doubled `### ###` finding headings are rejected.
+- Verification behavior updated in code/tests: quoted code blocks under Findings must match consecutive cited snapshot lines (indentation ignored), and doubled `### ###` finding headings are normalized to `###` before verification.
 
 **NOT YET VERIFIED / NOT DONE:**
 - Full Step 1 acceptance criteria end-to-end.
 - Reliable model analysis quality (misses were observed in live runs).
 - Broader live-run validation beyond the two reported test folders.
-- Model report quality on the three-planted-problems fixture as a passing evaluation.
+- Model report quality on the three-planted-problems, shop, and SSRF/stale-retry fixtures in live runs (only mocked-model behavior is verified so far).
 - Full end-to-end validation of every safety and acceptance criterion.
 - Step 2 sandboxing, editing, test execution, and exact-action approvals.
 
@@ -614,3 +630,4 @@ Continue with Step 1 only. Do not start Step 2 or later work. Update this report
 - Each finding is a `###` block with a citation, or the Findings section is exactly `No issues found.` **IMPLEMENTED**, covered by tests.
 - Tests use a temporary workspace. The CLI deletes the snapshot after each task. **IMPLEMENTED**; cleanup is not yet tested end to end.
 - Live Gemini runs on two test folders: **VERIFIED (limited, user-reported)** — completed and produced reports; one run missed the division-by-zero issue, another missed `last_orders` with `count 0`. Full end-to-end/acceptance verification remains incomplete.
+- Bundled evaluation fixtures and `scripts/run_evaluation.py`: **IMPLEMENTED and VERIFIED with a mocked model** (54 pytest tests passed); no live model evaluation has been run.

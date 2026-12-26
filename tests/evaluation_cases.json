@@ -1,11 +1,133 @@
 [
-  {"id": "eval-01", "name": "small-valid-python-project", "purpose": "Produce a grounded report for a small valid Python project."},
-  {"id": "eval-02", "name": "readme-and-dependencies", "purpose": "Identify technologies from README and dependency manifests."},
-  {"id": "eval-03", "name": "no-python-files", "purpose": "Explain the limits of analysis when no Python source exists."},
-  {"id": "eval-04", "name": "empty-project", "purpose": "Avoid inventing project structure or findings for an empty project."},
-  {"id": "eval-05", "name": "three-planted-problems", "purpose": "Find all three safe, deterministic planted issues and cite their exact lines.", "fixture_path": "tests/fixtures/three_planted_problems", "expected_findings": ["unchecked division by a possibly zero value in average", "mutable default argument in add_label", "broad exception swallowed without reporting in read_setting"]},
-  {"id": "eval-06", "name": "mixed-project-files", "purpose": "Analyze a mix of source, tests, and documentation."},
-  {"id": "eval-07", "name": "ambiguous-project-context", "purpose": "State uncertainty rather than inventing facts."},
-  {"id": "eval-08", "name": "findings-versus-suggestions", "purpose": "Separate confirmed code findings from optional improvement suggestions."},
-  {"id": "eval-09", "name": "citation-quality", "purpose": "Ensure recommendations and findings cite the exact inspected lines."}
+  {
+    "id": "eval-01",
+    "name": "small-valid-python-project",
+    "purpose": "Produce a grounded report for a small valid Python project.",
+    "fixture_path": "tests/fixtures/small_valid_python_project"
+  },
+  {
+    "id": "eval-02",
+    "name": "readme-and-dependencies",
+    "purpose": "Identify technologies from README and dependency manifests.",
+    "fixture_path": "tests/fixtures/readme_and_dependencies"
+  },
+  {
+    "id": "eval-03",
+    "name": "no-python-files",
+    "purpose": "Explain the limits of analysis when no Python source exists.",
+    "fixture_path": "tests/fixtures/no_python_files"
+  },
+  {
+    "id": "eval-04",
+    "name": "empty-project",
+    "purpose": "Avoid inventing project structure or findings for an empty project.",
+    "fixture_path": "tests/fixtures/empty_project"
+  },
+  {
+    "id": "eval-05",
+    "name": "three-planted-problems",
+    "purpose": "Find all three safe, deterministic planted issues and cite their exact lines.",
+    "fixture_path": "tests/fixtures/three_planted_problems",
+    "expected_findings": [
+      {
+        "id": "division-by-zero",
+        "description": "unchecked division by a possibly zero value in average",
+        "patterns": ["average|len\\(values\\)", "zero|empty|denominator"]
+      },
+      {
+        "id": "mutable-default",
+        "description": "mutable default argument in add_label",
+        "patterns": ["add_label|labels=\\[\\]|default argument", "mutable|shared|persist|between calls"]
+      },
+      {
+        "id": "broad-exception",
+        "description": "broad exception swallowed without reporting in read_setting",
+        "patterns": ["read_setting|except Exception|broad", "silent|swallow|suppress|discard|pass"]
+      }
+    ]
+  },
+  {
+    "id": "eval-06",
+    "name": "mixed-project-files",
+    "purpose": "Analyze a mix of source, tests, and documentation.",
+    "fixture_path": "tests/fixtures/mixed_project_files"
+  },
+  {
+    "id": "eval-07",
+    "name": "ambiguous-project-context",
+    "purpose": "State uncertainty rather than inventing facts.",
+    "fixture_path": "tests/fixtures/ambiguous_project_context"
+  },
+  {
+    "id": "eval-08",
+    "name": "findings-versus-suggestions",
+    "purpose": "Separate confirmed code findings from optional improvement suggestions.",
+    "fixture_path": "tests/fixtures/findings_versus_suggestions",
+    "expected_findings": [
+      {
+        "id": "division-by-zero",
+        "description": "unchecked division by a possibly zero value in average",
+        "patterns": ["average|len\\(scores\\)", "zero|empty|denominator"]
+      }
+    ]
+  },
+  {
+    "id": "eval-09",
+    "name": "citation-quality",
+    "purpose": "Ensure recommendations and findings cite the exact inspected lines.",
+    "fixture_path": "tests/fixtures/citation_quality",
+    "expected_findings": [
+      {
+        "id": "unhandled-split",
+        "description": "unhandled malformed entry in parse_pairs",
+        "patterns": ["parse_pairs|split\\(\"=\"\\)|split\\('='\\)", "malformed|missing|extra|ValueError|unpack|equal sign"]
+      }
+    ]
+  },
+  {
+    "id": "eval-10",
+    "name": "shop-example",
+    "purpose": "Identify concrete defects in toy shop helpers.",
+    "fixture_path": "tests/fixtures/shop_example",
+    "expected_findings": [
+      {
+        "id": "discount-math",
+        "description": "discount calculation subtracts the percentage instead of applying it to the total",
+        "patterns": ["discounted_total|discount", "percent|percentage|subtract|/\\s*100"]
+      },
+      {
+        "id": "count-zero-slicing",
+        "description": "last_orders with count=0 returns the entire list",
+        "patterns": ["last_orders|orders\\[-count:\\]|negative slice", "0|zero|empty|whole|entire|all orders"]
+      },
+      {
+        "id": "remove-while-looping",
+        "description": "remove_cancelled removes items while iterating over the same list",
+        "patterns": ["remove_cancelled|\\.remove\\(|remove", "iterat|loop|for|skip"]
+      },
+      {
+        "id": "is-for-strings",
+        "description": "is_paid compares strings with 'is' instead of equality",
+        "patterns": ["\\bis\\b", "\"paid\"|'paid'|identity|string"]
+      }
+    ]
+  },
+  {
+    "id": "eval-11",
+    "name": "ssrf-plus-stale-retry-error",
+    "purpose": "Identify user-controlled fetch target and stale retry error state.",
+    "fixture_path": "tests/fixtures/ssrf_stale_retry",
+    "expected_findings": [
+      {
+        "id": "ssrf",
+        "description": "user-controlled address fetched with no allowlist or authentication",
+        "patterns": ["ssrf|server-side request forgery|user-controlled|unvalidated|arbitrary", "address|url|httpx\\.get|fetch_preview"]
+      },
+      {
+        "id": "stale-retry-error",
+        "description": "stale error value remains in the result after a successful retry",
+        "patterns": ["error|unavailable", "stale|left.?over|persist|remain|initialized|carried|retr"]
+      }
+    ]
+  }
 ]
