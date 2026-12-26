@@ -69,7 +69,7 @@ def main() -> None:
     else:
         console.print("[red]Not verified:[/red]")
         for error in summary["verification_errors"]:
-            console.print(f" - {error}")
+            console.print(f" - {error}", markup=False)
         raise typer.Exit(code=1)
 
 

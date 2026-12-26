@@ -44,3 +44,25 @@ def test_cli_requires_both_directory_and_file_list_confirmations(tmp_path, monke
     result = runner.invoke(cli.app, input=f"analyze this project\n{project}\nYES\nYES\n")
     assert result.exit_code == 0, result.output
     assert called == {"task": "analyze this project", "files": ["main.py"]}
+
+
+def test_cli_prints_verification_errors_without_markup(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "main.py").write_text("print('hello')\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "authorize_project_path", lambda path: (project, True))
+
+    def fake_run_analysis(task, task_id, snapshot_dir, manifest):
+        return tmp_path / "report.md", {
+            "files_read": ["main.py"],
+            "tool_calls": 1,
+            "cumulative_total_tokens": 42,
+            "verification_passed": False,
+            "verification_errors": ["Citation line range does not exist in snapshot: [main.py:1]"],
+        }
+
+    monkeypatch.setattr(cli, "run_analysis", fake_run_analysis)
+    runner = CliRunner()
+    result = runner.invoke(cli.app, input=f"analyze\n{project}\nYES\n")
+    assert result.exit_code == 1
+    assert "Citation line range does not exist in snapshot: [main.py:1]" in result.output
