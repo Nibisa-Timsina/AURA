@@ -16,6 +16,11 @@ Current focus: tightening report-quality checks after observed live-run misses (
   2. `aura/prompts.py`: any input that can cause a crash or wrong result, including empty or zero values, belongs under `## Findings`, not only `## Recommendations`.
   3. `aura/verification.py`: accept `N: ` prefixes in Finding code blocks only when every quoted line has one, numbers are consecutive and match the real line numbers in the cited range, and content matches; reject `...`, wrong numbers, mixed prefixes, and other text.
 - Added tests in `tests/test_verification.py` for correct prefixes (including later cited ranges), wrong numbers, partial prefixes, and `...`. `pytest`: **63 passed**, no live API call.
+- Additional prompt/verification updates:
+  1. `aura/prompts.py`: require exactly one `###` heading per finding with bold `Severity`, `Explanation`, `Evidence`, and `Citations` labels and one short template.
+  2. `aura/verification.py`: before verification, normalize headings named exactly `Severity`/`Priority`/`Severity/Priority`, `Explanation`, `Evidence`, or `Citations` (outside code blocks) into bold labels while keeping their text and without loosening citation checks.
+  3. `aura/prompts.py`: narrow edge-case rule to realistic inputs for the code's purpose (such as empty/zero values and external input); forbid reporting hypothetical wrong argument types.
+- Added tests in `tests/test_verification.py` and `tests/test_regressions.py`; `pytest`: **68 passed**, no live API call.
 
 ## What we are about to do
 1. When the user chooses to run live evaluation: `python scripts/run_evaluation.py` (requires `GEMINI_API_KEY` in the user's environment; the assistant must never read or print it, and must not make live calls unless asked).

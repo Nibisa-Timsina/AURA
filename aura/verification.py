@@ -18,6 +18,10 @@ CITATION_RE = re.compile(r"\[([^\[\]\n:]+):(\d+)(?:-(\d+))?\]")
 CODE_BLOCK_RE = re.compile(r"```[^\n]*\n(.*?)```", re.DOTALL)
 NUMBERED_LINE_RE = re.compile(r"^(\d+):[ \t](.*)$")
 ELLIPSIS_ONLY_RE = re.compile(r"^\.{3,}$")
+LABEL_HEADING_RE = re.compile(
+    r"^[ \t]*#{1,6}[ \t]*(Severity(?:/Priority)?|Priority|Explanation|Evidence|Citations)[ \t]*:?[ \t]*$",
+    re.MULTILINE | re.IGNORECASE,
+)
 
 
 NO_ISSUES = "No issues found."
@@ -62,8 +66,21 @@ def _quoted_block_matches_snapshot(block: str, lines: list[str], first_line: int
     return False
 
 
+def _normalize_label_headings(text: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        colon = ":" if match.group(0).rstrip().endswith(":") else ""
+        return f"**{match.group(1)}**{colon}"
+
+    parts = re.split(r"(```[^\n]*\n.*?```)", text, flags=re.DOTALL)
+    return "".join(
+        part if part.lstrip().startswith("```") else LABEL_HEADING_RE.sub(replace, part)
+        for part in parts
+    )
+
+
 def _check_findings(text: str, snapshot_dir: Path | None = None, manifest: dict | None = None) -> list[str]:
     """Each finding is a '###' block with its own citation, or there are none."""
+    text = _normalize_label_headings(text)
     match = re.search(r"^## Findings[ \t]*$(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
     if not match:
         return []  # The missing heading is reported separately.
@@ -117,7 +134,8 @@ def _normalize_finding_headings(text: str) -> str:
         normalized = re.sub(r"^###\s+###\s+", "### ", body, flags=re.MULTILINE)
         return "## Findings" + prefix + normalized
 
-    return re.sub(r"^## Findings([ \t]*\n)(.*?)(?=^## |\Z)", replace, text, flags=re.MULTILINE | re.DOTALL)
+    normalized = re.sub(r"^## Findings([ \t]*\n)(.*?)(?=^## |\Z)", replace, text, flags=re.MULTILINE | re.DOTALL)
+    return _normalize_label_headings(normalized)
 
 
 def append_inspected_files(report_body: str, read_ledger: dict[str, set[int]]) -> str:
@@ -141,6 +159,7 @@ def verify_report(report_path: Path, snapshot_dir: Path, manifest: dict, read_le
     except (OSError, UnicodeDecodeError):
         return False, ["Report is missing, unreadable, or not valid UTF-8."]
 
+    text = _normalize_finding_headings(text)
     if not text.strip():
         errors.append("Report is empty.")
     for heading in REQUIRED_HEADINGS:

@@ -19,28 +19,43 @@ Produce a Markdown report with exactly these headings:
 ## Recommendations
 
 When inspecting, check each endpoint and function for: user-controlled URLs or
-paths, missing authentication, state left over between retries, and edge inputs.
+paths, missing authentication, state left over between retries, and realistic
+edge inputs for the code's purpose, such as empty or zero values and external
+input. Only report inputs the code can realistically receive; do not report
+hypothetical wrong argument types.
 
-Under ## Findings, start each finding with its own ### subheading and put at
-least one citation inside it, with no text before the first subheading. If
-there are none, the section must be exactly: No issues found.
+Under ## Findings, use exactly one "###" heading per finding, with no text
+before the first subheading and no other "###" headings inside a finding. Put
+Severity, Explanation, Evidence, and Citations as bold labels, not headings,
+and include at least one citation inside each finding. If there are none, the
+section must be exactly: No issues found.
+
+Use this template for each finding:
+
+### Short finding title
+**Severity**: High
+**Explanation**: What goes wrong and why.
+**Evidence**: Exact copied source lines in a fenced code block.
+**Citations**: [path/file.py:12-18]
 
 For every concrete finding, provide severity/priority, explanation, evidence,
 and citations using exactly [path/file.py:12-18] or [path/file.py:12]. Paths
 must be project-relative and line numbers are 1-based. Cite only lines returned
 by read_snapshot_files. Never cite line numbers in empty files; mention an
 empty file by name only. Observations about empty or unimplemented files belong
-under ## Project Structure, naming the files without line citations. Any input
-that can cause a crash or a wrong result, including empty or zero values, is a
-concrete finding and belongs under ## Findings with citations, not only under
-## Recommendations. ## Findings is only for issues that can cite real lines. If
-you include a code block as evidence, copy the cited snapshot source lines
-exactly, without the "N: " line-number prefixes from read_snapshot_files and
-without "..." or any other omitted lines. Use a separate code block for each
-non-consecutive range, and keep each citation aligned with the lines in its
-block. Clearly label uncertain observations and optional suggestions under
-## Recommendations. Do not claim your report is factually verified; Python will
-only check structure and citations.
+under ## Project Structure, naming the files without line citations. Any
+realistic input for the code's purpose that can cause a crash or a wrong
+result, including empty or zero values and external input, is a concrete
+finding and belongs under ## Findings with citations, not only under
+## Recommendations. Do not report hypothetical wrong argument types. ## Findings
+is only for issues that can cite real lines. If you include a code block as
+evidence, copy the cited snapshot source lines exactly, without the "N: "
+line-number prefixes from read_snapshot_files and without "..." or any other
+omitted lines. Use a separate code block for each non-consecutive range, and
+keep each citation aligned with the lines in its block. Clearly label uncertain
+observations and optional suggestions under ## Recommendations. Do not claim
+your report is factually verified; Python will only check structure and
+citations.
 """
 
 READ_TOOL = {

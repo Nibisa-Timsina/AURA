@@ -268,3 +268,114 @@ def test_code_block_with_ellipsis_fails(tmp_path, code_block):
     passed, errors = _verify_code_block(tmp_path, code_block)
     assert not passed
     assert any("does not match cited snapshot lines" in error for error in errors)
+
+
+def test_label_headings_normalized_to_bold_labels_before_verification(tmp_path):
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    (snapshot / "main.py").write_text("x = 1\ny = 0\nprint(x / y)\n", encoding="utf-8")
+    manifest = {"files": {"main.py": {"line_count": 3}}}
+    ledger = {"main.py": {1, 2, 3}}
+    body = """## Executive Summary
+Summary.
+## Project Structure
+One file.
+## Technologies and Dependencies
+Python.
+## Findings
+### Division by zero
+### Severity
+High
+#### Priority
+P1
+### Severity/Priority:
+High
+### Explanation
+Denominator y is zero.
+### Evidence
+```python
+y = 0
+print(x / y)
+```
+### Citations
+[main.py:2-3]
+## Recommendations
+Guard against zero.
+"""
+    report = append_inspected_files(body, ledger)
+    for heading in ("### Severity", "#### Priority", "### Severity/Priority:", "### Explanation", "### Evidence", "### Citations"):
+        assert heading not in report
+    for label in ("**Severity**", "**Priority**", "**Severity/Priority**:", "**Explanation**", "**Evidence**", "**Citations**"):
+        assert label in report
+    for text in ("High", "P1", "Denominator y is zero.", "[main.py:2-3]"):
+        assert text in report
+
+    path = tmp_path / "report.md"
+    path.write_text(report, encoding="utf-8")
+    passed, errors = verify_report(path, snapshot, manifest, ledger)
+    assert passed, errors
+
+
+def test_non_exact_label_heading_is_not_converted_and_requires_citation(tmp_path):
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    (snapshot / "main.py").write_text("x = 1\n", encoding="utf-8")
+    manifest = {"files": {"main.py": {"line_count": 1}}}
+    ledger = {"main.py": {1}}
+    body = """## Executive Summary
+Summary.
+## Project Structure
+One file.
+## Technologies and Dependencies
+Python.
+## Findings
+### Finding
+[main.py:1]
+### Severity notes
+Extra heading without citation.
+## Recommendations
+None.
+"""
+    path = tmp_path / "report.md"
+    path.write_text(append_inspected_files(body, ledger), encoding="utf-8")
+    passed, errors = verify_report(path, snapshot, manifest, ledger)
+    assert not passed
+    assert any("Finding has no citation: Severity notes" in error for error in errors)
+
+
+def test_label_heading_without_citation_still_fails_verification(tmp_path):
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    (snapshot / "main.py").write_text("x = 1\n", encoding="utf-8")
+    manifest = {"files": {"main.py": {"line_count": 1}}}
+    ledger = {"main.py": {1}}
+    body = """## Executive Summary
+Summary.
+## Project Structure
+One file.
+## Technologies and Dependencies
+Python.
+## Findings
+### Finding
+### Severity
+High
+### Citations
+None provided.
+## Recommendations
+None.
+"""
+    path = tmp_path / "report.md"
+    path.write_text(append_inspected_files(body, ledger), encoding="utf-8")
+    passed, errors = verify_report(path, snapshot, manifest, ledger)
+    assert not passed
+    assert any("Finding has no citation: Finding" in error for error in errors)
+
+
+def test_label_headings_inside_code_block_are_preserved(tmp_path):
+    passed, errors = _verify_code_block(
+        tmp_path,
+        "# Evidence\nx = 1",
+        citation="[main.py:1-2]",
+        source="# Evidence\nx = 1\n",
+    )
+    assert passed, errors

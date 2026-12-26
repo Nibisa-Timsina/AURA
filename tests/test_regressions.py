@@ -1,5 +1,6 @@
 import pytest
 
+from aura.prompts import SYSTEM_PROMPT
 from aura.tools import scan_project
 from aura.verification import REQUIRED_HEADINGS, _check_findings
 
@@ -40,3 +41,14 @@ def test_symlink_to_env_excluded(tmp_path):
 ])
 def test_findings_need_citations(body, ok):
     assert (not _check_findings(f"## Findings\n{body}\n## Recommendations\n")) == ok
+
+
+def test_system_prompt_finding_template_and_realistic_edge_cases():
+    assert 'use exactly one "###" heading per finding' in SYSTEM_PROMPT
+    assert "**Severity**" in SYSTEM_PROMPT
+    assert "**Explanation**" in SYSTEM_PROMPT
+    assert "**Evidence**" in SYSTEM_PROMPT
+    assert "**Citations**" in SYSTEM_PROMPT
+    assert "### Short finding title" in SYSTEM_PROMPT
+    assert "realistic" in SYSTEM_PROMPT
+    assert "hypothetical wrong argument types" in SYSTEM_PROMPT
