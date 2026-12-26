@@ -25,9 +25,11 @@ there are none, the section must be exactly: No issues found.
 For every concrete finding, provide severity/priority, explanation, evidence,
 and citations using exactly [path/file.py:12-18] or [path/file.py:12]. Paths
 must be project-relative and line numbers are 1-based. Cite only lines returned
-by read_snapshot_files. Clearly label
-uncertain observations and suggestions. Do not claim your report is factually
-verified; Python will only check structure and citations.
+by read_snapshot_files. If you include a code block as evidence, copy the code
+exactly from the cited snapshot lines (except indentation) and keep the
+citation aligned with those lines. Clearly label uncertain observations and
+suggestions. Do not claim your report is factually verified; Python will only
+check structure and citations.
 """
 
 READ_TOOL = {

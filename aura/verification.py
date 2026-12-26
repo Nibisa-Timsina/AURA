@@ -15,12 +15,34 @@ REQUIRED_HEADINGS = [
     "## Inspected Files",
 ]
 CITATION_RE = re.compile(r"\[([^\[\]\n:]+):(\d+)(?:-(\d+))?\]")
+CODE_BLOCK_RE = re.compile(r"```[^\n]*\n(.*?)```", re.DOTALL)
 
 
 NO_ISSUES = "No issues found."
 
 
-def _check_findings(text: str) -> list[str]:
+def _normalize_line(line: str) -> str:
+    return " ".join(line.strip().split())
+
+
+def _quoted_block_matches_snapshot(block: str, lines: list[str]) -> bool:
+    raw = block.strip("\n").splitlines()
+    while raw and not raw[0].strip():
+        raw.pop(0)
+    while raw and not raw[-1].strip():
+        raw.pop()
+    quote = [_normalize_line(line) for line in raw]
+    if not quote or not any(quote):
+        return True
+    snapshot = [_normalize_line(line) for line in lines]
+    width = len(quote)
+    for index in range(len(snapshot) - width + 1):
+        if snapshot[index:index + width] == quote:
+            return True
+    return False
+
+
+def _check_findings(text: str, snapshot_dir: Path | None = None, manifest: dict | None = None) -> list[str]:
     """Each finding is a '###' block with its own citation, or there are none."""
     match = re.search(r"^## Findings[ \t]*$(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
     if not match:
@@ -31,11 +53,42 @@ def _check_findings(text: str) -> list[str]:
     intro, *findings = re.split(r"^### ", body, flags=re.MULTILINE)
     if intro.strip() or not findings:
         return [f"Findings must be '###' blocks, or exactly '{NO_ISSUES}'"]
-    return [
-        f"Finding has no citation: {block.splitlines()[0]}"
-        for block in findings
-        if not CITATION_RE.search(block)
-    ]
+    errors: list[str] = []
+    for block in findings:
+        title = block.splitlines()[0].strip()
+        if title.startswith("### "):
+            errors.append(f"Finding heading has duplicated markers: {title}")
+        citations = list(CITATION_RE.finditer(block))
+        if not citations:
+            errors.append(f"Finding has no citation: {title}")
+            continue
+        if snapshot_dir is None or manifest is None:
+            continue
+        allowed = manifest.get("files", {})
+        for code_match in CODE_BLOCK_RE.finditer(block):
+            code = code_match.group(1)
+            if not code.strip():
+                continue
+            matched = False
+            for citation in citations:
+                rel, start_s, end_s = citation.groups()
+                start = int(start_s)
+                end = int(end_s or start_s)
+                path = Path(rel)
+                if path.is_absolute() or ".." in path.parts or rel not in allowed:
+                    continue
+                snap_path = snapshot_dir / rel
+                try:
+                    lines = snap_path.read_text(encoding="utf-8").splitlines()
+                except (OSError, UnicodeDecodeError):
+                    continue
+                cited = lines[start - 1:end]
+                if cited and _quoted_block_matches_snapshot(code, cited):
+                    matched = True
+                    break
+            if not matched:
+                errors.append(f"Finding code block does not match cited snapshot lines: {title}")
+    return errors
 
 
 def append_inspected_files(report_body: str, read_ledger: dict[str, set[int]]) -> str:
@@ -65,7 +118,7 @@ def verify_report(report_path: Path, snapshot_dir: Path, manifest: dict, read_le
         if heading not in text.splitlines():
             errors.append(f"Missing required heading: {heading}")
 
-    errors.extend(_check_findings(text))
+    errors.extend(_check_findings(text, snapshot_dir, manifest))
 
     citations = list(CITATION_RE.finditer(text))
     # Remove valid citations and reject any remaining bracketed path-like citation.

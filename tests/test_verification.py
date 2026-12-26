@@ -87,3 +87,112 @@ Fix it.
     passed, errors = verify_report(path, snapshot, manifest, ledger)
     assert not passed
     assert any("does not exist" in error for error in errors)
+
+
+def test_finding_code_block_matching_cited_lines_passes(tmp_path):
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    (snapshot / "main.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    manifest = {"files": {"main.py": {"line_count": 2}}}
+    ledger = {"main.py": {1, 2}}
+    body = """## Executive Summary
+Summary.
+## Project Structure
+One file.
+## Technologies and Dependencies
+Python.
+## Findings
+### Real quote
+Evidence [main.py:1-2]
+```python
+def add(a, b):
+return a + b
+```
+## Recommendations
+None.
+"""
+    path = tmp_path / "report.md"
+    path.write_text(append_inspected_files(body, ledger), encoding="utf-8")
+    passed, errors = verify_report(path, snapshot, manifest, ledger)
+    assert passed, errors
+
+
+def test_indented_fenced_code_block_matching_cited_lines_passes(tmp_path):
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    (snapshot / "main.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    manifest = {"files": {"main.py": {"line_count": 2}}}
+    ledger = {"main.py": {1, 2}}
+    body = """## Executive Summary
+Summary.
+## Project Structure
+One file.
+## Technologies and Dependencies
+Python.
+## Findings
+### Indented real quote
+Evidence [main.py:1-2]
+    ```python
+    def add(a, b):
+    return a + b
+    ```
+## Recommendations
+None.
+"""
+    path = tmp_path / "report.md"
+    path.write_text(append_inspected_files(body, ledger), encoding="utf-8")
+    passed, errors = verify_report(path, snapshot, manifest, ledger)
+    assert passed, errors
+
+
+def test_finding_code_block_not_matching_cited_lines_fails(tmp_path):
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    (snapshot / "main.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+    manifest = {"files": {"main.py": {"line_count": 2}}}
+    ledger = {"main.py": {1, 2}}
+    body = """## Executive Summary
+Summary.
+## Project Structure
+One file.
+## Technologies and Dependencies
+Python.
+## Findings
+### Made up quote
+Evidence [main.py:1-2]
+```python
+return a - b
+```
+## Recommendations
+None.
+"""
+    path = tmp_path / "report.md"
+    path.write_text(append_inspected_files(body, ledger), encoding="utf-8")
+    passed, errors = verify_report(path, snapshot, manifest, ledger)
+    assert not passed
+    assert any("does not match cited snapshot lines" in error for error in errors)
+
+
+def test_doubled_finding_heading_fails(tmp_path):
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    (snapshot / "main.py").write_text("x = 1\n", encoding="utf-8")
+    manifest = {"files": {"main.py": {"line_count": 1}}}
+    ledger = {"main.py": {1}}
+    body = """## Executive Summary
+Summary.
+## Project Structure
+One file.
+## Technologies and Dependencies
+Python.
+## Findings
+### ### Doubled heading
+Evidence [main.py:1]
+## Recommendations
+None.
+"""
+    path = tmp_path / "report.md"
+    path.write_text(append_inspected_files(body, ledger), encoding="utf-8")
+    passed, errors = verify_report(path, snapshot, manifest, ledger)
+    assert not passed
+    assert any("duplicated markers" in error for error in errors)

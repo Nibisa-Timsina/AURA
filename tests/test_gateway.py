@@ -26,7 +26,7 @@ def test_gateway_sends_expected_payload_and_returns_usage(monkeypatch):
     result = gateway.complete([{"role": "user", "content": "hi"}], [], 100)
     assert seen["url"].endswith("/chat/completions")
     assert seen["authorization"] == "Bearer test-key"
-    assert seen["payload"]["model"] == "gemini-3.8-flash"
+    assert seen["payload"]["model"] == settings.MODEL_NAME
     assert "thinking" not in seen["payload"]
     assert result.usage["total_tokens"] == 15
     client.close()
