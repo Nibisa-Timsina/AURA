@@ -16,6 +16,8 @@ REQUIRED_HEADINGS = [
 ]
 CITATION_RE = re.compile(r"\[([^\[\]\n:]+):(\d+)(?:-(\d+))?\]")
 CODE_BLOCK_RE = re.compile(r"```[^\n]*\n(.*?)```", re.DOTALL)
+NUMBERED_LINE_RE = re.compile(r"^(\d+):[ \t](.*)$")
+ELLIPSIS_ONLY_RE = re.compile(r"^\.{3,}$")
 
 
 NO_ISSUES = "No issues found."
@@ -25,14 +27,32 @@ def _normalize_line(line: str) -> str:
     return " ".join(line.strip().split())
 
 
-def _quoted_block_matches_snapshot(block: str, lines: list[str]) -> bool:
+def _quoted_block_matches_snapshot(block: str, lines: list[str], first_line: int = 1) -> bool:
     raw = block.strip("\n").splitlines()
     while raw and not raw[0].strip():
         raw.pop(0)
     while raw and not raw[-1].strip():
         raw.pop()
+    if not raw:
+        return True
+    numbered = [NUMBERED_LINE_RE.match(line.lstrip()) for line in raw]
+    if any(numbered):
+        if not all(numbered):
+            return False
+        numbers = [int(match.group(1)) for match in numbered]
+        if numbers != list(range(numbers[0], numbers[0] + len(numbers))):
+            return False
+        snapshot = {first_line + offset: _normalize_line(line) for offset, line in enumerate(lines)}
+        if any(number not in snapshot for number in numbers):
+            return False
+        quote = [_normalize_line(match.group(2)) for match in numbered]
+        if any(ELLIPSIS_ONLY_RE.fullmatch(line) for line in quote):
+            return False
+        return [snapshot[number] for number in numbers] == quote
     quote = [_normalize_line(line) for line in raw]
-    if not quote or not any(quote):
+    if any(ELLIPSIS_ONLY_RE.fullmatch(line) for line in quote):
+        return False
+    if not any(quote):
         return True
     snapshot = [_normalize_line(line) for line in lines]
     width = len(quote)
@@ -83,7 +103,7 @@ def _check_findings(text: str, snapshot_dir: Path | None = None, manifest: dict 
                 except (OSError, UnicodeDecodeError):
                     continue
                 cited = lines[start - 1:end]
-                if cited and _quoted_block_matches_snapshot(code, cited):
+                if cited and _quoted_block_matches_snapshot(code, cited, start):
                     matched = True
                     break
             if not matched:

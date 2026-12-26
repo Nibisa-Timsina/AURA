@@ -5,12 +5,17 @@ Source of truth: `AURA_AI_READABLE_PROJECT_REPORT.md`. Work on **Step 1 only**; 
 ## What we are doing
 Building AURA's first milestone: a small, read-only Python project-analysis CLI. The LLM proposes tool calls; Python owns directory authorization, secret screening, confirmed file lists, immutable snapshots, tool validation, resource limits, usage accounting, and independent structural/citation verification. Provider is Gemini via its OpenAI-compatible endpoint (`aura/gateway.py`, the only component that reads `GEMINI_API_KEY`).
 
+Current focus: tightening report-quality checks after observed live-run misses (division by zero, `count=0` slicing, quoted-code/citation quality).
+
 ## What was just completed
 - Added 11 synthetic, secret-free fixtures under `tests/fixtures/` (no bug-revealing comments), including `shop_example/` (discount math, `count=0` slicing, removing while looping, `"is"` for strings) and `ssrf_stale_retry/` (user-controlled fetch target, stale retry error).
 - Updated `tests/evaluation_cases.json` with `fixture_path` for all 11 cases and local expected-finding matchers.
 - Added `scripts/run_evaluation.py`: user-run harness restricted to `tests/fixtures/`, 3 runs per case, sequential requests with rate-limit delay and 429/`RESOURCE_EXHAUSTED` backoff, reuses existing `aura.tools` / `aura.agent` / `aura.verification`, sends a fixed neutral task (no expected answers), reports verified runs, expected bugs found/missed, and extra findings for human review.
-- Added `tests/test_evaluation_runner.py` with a mocked model; `pytest` passed: **54 passed in 0.34s**. No live API call was made.
-- Updated `AURA_AI_READABLE_PROJECT_REPORT.md` to reflect only verified facts.
+- Three prompt/verification changes, with no changes to evaluation answers and no weakened checks:
+  1. `aura/prompts.py`: code blocks quote cited source lines exactly, without `N: ` line-number prefixes or `...`; use a separate block for each non-consecutive range.
+  2. `aura/prompts.py`: any input that can cause a crash or wrong result, including empty or zero values, belongs under `## Findings`, not only `## Recommendations`.
+  3. `aura/verification.py`: accept `N: ` prefixes in Finding code blocks only when every quoted line has one, numbers are consecutive and match the real line numbers in the cited range, and content matches; reject `...`, wrong numbers, mixed prefixes, and other text.
+- Added tests in `tests/test_verification.py` for correct prefixes (including later cited ranges), wrong numbers, partial prefixes, and `...`. `pytest`: **63 passed**, no live API call.
 
 ## What we are about to do
 1. When the user chooses to run live evaluation: `python scripts/run_evaluation.py` (requires `GEMINI_API_KEY` in the user's environment; the assistant must never read or print it, and must not make live calls unless asked).

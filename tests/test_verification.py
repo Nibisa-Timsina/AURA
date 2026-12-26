@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from aura.verification import append_inspected_files, verify_report
 
 
@@ -198,3 +200,71 @@ None.
     assert passed, errors
     assert "### Doubled heading" in report
     assert "### ### Doubled heading" not in report
+
+
+def _verify_code_block(tmp_path, code_block, citation="[main.py:1-2]", source="def add(a, b):\n    return a + b\n"):
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir(exist_ok=True)
+    (snapshot / "main.py").write_text(source, encoding="utf-8")
+    line_count = len(source.splitlines())
+    manifest = {"files": {"main.py": {"line_count": line_count}}}
+    ledger = {"main.py": set(range(1, line_count + 1))}
+    body = """## Executive Summary
+Summary.
+## Project Structure
+One file.
+## Technologies and Dependencies
+Python.
+## Findings
+### Real quote
+Evidence """ + citation + """
+```python
+""" + code_block + """
+```
+## Recommendations
+None.
+"""
+    path = tmp_path / "report.md"
+    path.write_text(append_inspected_files(body, ledger), encoding="utf-8")
+    return verify_report(path, snapshot, manifest, ledger)
+
+
+def test_numbered_code_block_with_correct_prefixes_passes(tmp_path):
+    passed, errors = _verify_code_block(tmp_path, "1: def add(a, b):\n2:     return a + b")
+    assert passed, errors
+
+
+def test_numbered_code_block_for_later_cited_range_passes(tmp_path):
+    source = "x = 1\ny = 0\nprint(x / y)\n"
+    passed, errors = _verify_code_block(
+        tmp_path, "2: y = 0\n3: print(x / y)", citation="[main.py:2-3]", source=source
+    )
+    assert passed, errors
+
+
+@pytest.mark.parametrize("code_block", [
+    "1: def add(a, b):\n3:     return a + b",
+    "2: def add(a, b):\n3:     return a + b",
+    "10: def add(a, b):\n11:     return a + b",
+])
+def test_numbered_code_block_with_wrong_line_numbers_fails(tmp_path, code_block):
+    passed, errors = _verify_code_block(tmp_path, code_block)
+    assert not passed
+    assert any("does not match cited snapshot lines" in error for error in errors)
+
+
+def test_code_block_with_partial_number_prefixes_fails(tmp_path):
+    passed, errors = _verify_code_block(tmp_path, "1: def add(a, b):\n    return a + b")
+    assert not passed
+    assert any("does not match cited snapshot lines" in error for error in errors)
+
+
+@pytest.mark.parametrize("code_block", [
+    "def add(a, b):\n...\nreturn a + b",
+    "1: def add(a, b):\n...\n2:     return a + b",
+    "1: def add(a, b):\n2: ...",
+])
+def test_code_block_with_ellipsis_fails(tmp_path, code_block):
+    passed, errors = _verify_code_block(tmp_path, code_block)
+    assert not passed
+    assert any("does not match cited snapshot lines" in error for error in errors)

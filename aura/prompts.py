@@ -30,12 +30,17 @@ and citations using exactly [path/file.py:12-18] or [path/file.py:12]. Paths
 must be project-relative and line numbers are 1-based. Cite only lines returned
 by read_snapshot_files. Never cite line numbers in empty files; mention an
 empty file by name only. Observations about empty or unimplemented files belong
-under ## Project Structure, naming the files without line citations. ## Findings
-is only for issues that can cite real lines. If you include a code block as
-evidence, copy the code exactly from the cited snapshot lines (except
-indentation) and keep the citation aligned with those lines. Clearly label
-uncertain observations and suggestions. Do not claim your report is factually
-verified; Python will only check structure and citations.
+under ## Project Structure, naming the files without line citations. Any input
+that can cause a crash or a wrong result, including empty or zero values, is a
+concrete finding and belongs under ## Findings with citations, not only under
+## Recommendations. ## Findings is only for issues that can cite real lines. If
+you include a code block as evidence, copy the cited snapshot source lines
+exactly, without the "N: " line-number prefixes from read_snapshot_files and
+without "..." or any other omitted lines. Use a separate code block for each
+non-consecutive range, and keep each citation aligned with the lines in its
+block. Clearly label uncertain observations and optional suggestions under
+## Recommendations. Do not claim your report is factually verified; Python will
+only check structure and citations.
 """
 
 READ_TOOL = {
