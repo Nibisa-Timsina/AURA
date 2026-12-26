@@ -3,7 +3,7 @@
 **Project name:** AURA  
 **Full name:** Autonomous Unified Reasoning Assistant  
 **Document purpose:** Authoritative, AI-readable project context for future AI assistants, coding agents, and human collaborators.  
-**Current status:** Step 1 implementation has begun. The initial package skeleton, gateway, CLI, agent loop, snapshot tools, verification module, and tests exist. The latest automated test run passed 36 tests. Step 1 is **not complete**; live API behavior and end-to-end CLI use remain unverified.  
+**Current status:** Step 1 implementation has begun. The package/gateway/CLI/agent/snapshot/verification code exists and has automated tests, but Step 1 is **not complete**. The provider was switched to Gemini (OpenAI-compatible endpoint); live Gemini runs were performed on two test folders with observed analysis misses (see verification ledger).  
 **Last updated:** 2026-12-26
 
 ---
@@ -110,20 +110,20 @@ These are either unnecessary for the first milestone or explicitly postponed.
 | CLI | Typer + Rich | Initial CLI code implemented; installed `aura` command not yet tested |
 | HTTP client | httpx | Gateway implementation exists; live API call not yet tested |
 | Testing | pytest | Initial suite implemented; 36 tests passed in this environment |
-| Model provider | Google Gemini API (free tier access path) | Gateway code switched to Gemini OpenAI-compatible endpoint; no live inference request made |
-| Model ID | `gemini-3.8-flash` | Confirmed in official Gemini docs checked 2026-12-26; preview/stable model listing shows free-tier availability on model page |
+| Model provider | Google Gemini API (free tier access path) | Gateway code switched to Gemini OpenAI-compatible endpoint; live runs performed on two test folders (not a full Step 1 acceptance pass) |
+| Model ID | `gemini-3.5-flash-lite` (configured in `aura/settings.py`) | Official Gemini docs were checked on 2026-12-26 for `gemini-3.8-flash`/OpenAI-compat details; current configured model is `gemini-3.5-flash-lite` and live runs used that configured setting |
 | Configuration | `aura/settings.py` | Updated for Gemini model/base URL/key env var |
 | Local model | None required | Use remote APIs |
 
 ### Official Gemini API check (2026-12-26)
 
-Official docs were checked before the Gemini switch:
+Official docs were checked before/during the Gemini switch:
 
-- Model ID: `gemini-3.8-flash` (Gemini 3.8 Flash model page shows model code and free-tier listing).
+- Model ID checked in docs: `gemini-3.8-flash` (Gemini 3.8 Flash model page shows model code and free-tier listing). The repository is currently configured to `gemini-3.5-flash-lite` in `aura/settings.py`.
 - OpenAI-compatible base URL: `https://generativelanguage.googleapis.com/v1beta/openai/` (official OpenAI compatibility docs). AURA stores it without a trailing slash and posts to `/chat/completions`.
 - Chat Completions endpoint shape: `POST .../v1beta/openai/chat/completions` with `Authorization: Bearer <GEMINI_API_KEY>` and OpenAI-style `messages/tools/tool_choice`.
 - Function/tool calling is supported in Gemini OpenAI compatibility docs/examples; tool arguments remain model-generated JSON and are validated by Python before execution.
-- Thought signatures: Gemini 3 function-calling follow-up requests must preserve returned thought signatures. In the OpenAI-compatible path, docs/examples indicate signatures appear on tool calls (e.g. `extra_content.google.thought_signature`); AURA now preserves non-standard assistant message/tool-call fields when appending tool-call messages back into history.
+- Thought signatures: Gemini 3 function-calling follow-up requests must preserve returned thought signatures. In the OpenAI-compatible path, docs/examples indicate signatures appear on tool calls (e.g. `extra_content.google.thought_signature`); AURA preserves non-standard assistant message/tool-call fields when appending tool-call messages back into history.
 - Usage: OpenAI-compatible chat-completion responses include usage fields (the gateway reads `prompt_tokens`, `completion_tokens`, `total_tokens` and falls back safely when totals are missing).
 
 Official references:
@@ -132,7 +132,7 @@ Official references:
 - [Gemini 3.8 Flash model page](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash)
 - [Thought signatures](https://ai.google.dev/gemini-api/docs/thought-signatures)
 
-The gateway is implemented using `httpx` directly, without an additional SDK dependency. The live Gemini API has **not** been called in this development run.
+The gateway is implemented using `httpx` directly, without an additional SDK dependency. Live Gemini API runs were performed on two test folders (results recorded below); this is not full Step 1 acceptance verification.
 
 ### API key boundary
 
@@ -582,32 +582,27 @@ The user approved the revised Step 1 direction and instructed that building shou
 - Confirmed-file snapshot creation and snapshot-only batched file-reading tool.
 - Gemini `httpx` gateway (OpenAI-compatible), with API-key access confined to the gateway; assistant tool-call messages preserve returned extra fields (e.g. thought signatures) when sent back in history.
 - Single agent loop, tool-call/time/token limits, and per-request/cumulative token usage logs.
-- Markdown report creation and structural/citation verification.
-- Initial pytest suite (36 passing tests) and nine report-quality evaluation case definitions, including the three-problem fixture.
+- Markdown report creation and structural/citation verification, including quoted Findings code-block matching against cited snapshot lines and rejection of doubled `### ###` finding headings.
+- Pytest suite (41 passing in latest run) and nine report-quality evaluation case definitions, including the three-problem fixture.
 
 **VERIFIED by the checks actually run in this environment (2026-12-26, fresh `/tmp/opencode/aura-venv`):**
 - `python -m venv /tmp/opencode/aura-venv` + `pip install -e '.[dev]'` — completed (dev deps installed; console script build warning noted by pip/setuptools).
-- `/tmp/opencode/aura-venv/bin/python -m pytest -q` — **36 passed in 0.14s** (actual run output).
+- `/tmp/opencode/aura-venv/bin/python -m pytest -q` / `pytest` — **41 passed in 0.15s** (latest actual run after verification updates).
 - `/tmp/opencode/aura-venv/bin/aura --help` — CLI help smoke test passed.
-- Official Gemini docs checked (OpenAI compatibility, function calling/thought signatures, Gemini 3.8 Flash model page): no gateway/code mismatch found that requires a change before first live run (see “Official Gemini API check” notes; live request still unverified).
-- No live Gemini API call was made in this run (`GEMINI_API_KEY` was not set in the shell environment).
+- Gemini switch verified in code/config: `aura/settings.py` uses `MODEL_NAME="gemini-3.5-flash-lite"`, `API_BASE_URL="https://generativelanguage.googleapis.com/v1beta/openai"`, `API_KEY_ENV="GEMINI_API_KEY"`; gateway uses Gemini OpenAI-compatible endpoint and preserves tool-call message extra fields for history round-trip.
+- Official Gemini docs checked (OpenAI compatibility, function calling/thought signatures, Gemini 3.8 Flash model page): no gateway/code mismatch identified that required a code change for the checked endpoint/tool-calling shape.
+- Live Gemini runs (user-reported): run on two test folders completed and produced reports. Observed misses: one run missed the division-by-zero issue; another run missed `last_orders` with `count 0`.
+- Verification behavior updated in code/tests: quoted code blocks under Findings must match consecutive cited snapshot lines (indentation ignored), and doubled `### ###` finding headings are rejected.
 
 **NOT YET VERIFIED / NOT DONE:**
-- A real interactive `aura` run against a target project.
-- A live Gemini API request / real provider usage logging.
-- Installed-command behavior beyond `--help` in a real workflow.
-- Model report quality on the three-planted-problems fixture.
-- Full end-to-end validation of every safety and acceptance criterion.
-
-**NOT YET VERIFIED / NOT DONE:**
-- Installing the package and launching the installed `aura` command.
-- A complete interactive CLI run against a real sample project.
-- A live Gemini API request and real provider usage logging.
-- Model report quality on the three-planted-problems fixture.
+- Full Step 1 acceptance criteria end-to-end.
+- Reliable model analysis quality (misses were observed in live runs).
+- Broader live-run validation beyond the two reported test folders.
+- Model report quality on the three-planted-problems fixture as a passing evaluation.
 - Full end-to-end validation of every safety and acceptance criterion.
 - Step 2 sandboxing, editing, test execution, and exact-action approvals.
 
-No Gemini inference API call was made and no dependencies were installed during this run. The official documentation check above was a documentation lookup only.
+Live Gemini runs were performed on two test folders (user-reported) and are recorded above; no additional live API call was made during this documentation-only update.
 
 Continue with Step 1 only. Do not start Step 2 or later work. Update this report as implementation and verification progress. Never claim that findings are factually correct merely because report structure and citations pass.
 
@@ -618,4 +613,4 @@ Continue with Step 1 only. Do not start Step 2 or later work. Update this report
 - Secret screening covers prefixed and quoted names, `sk-` keys and symlink targets. Name rules match whole words. **IMPLEMENTED**, covered by tests; it cannot catch every secret.
 - Each finding is a `###` block with a citation, or the Findings section is exactly `No issues found.` **IMPLEMENTED**, covered by tests.
 - Tests use a temporary workspace. The CLI deletes the snapshot after each task. **IMPLEMENTED**; cleanup is not yet tested end to end.
-- Live Gemini request and end-to-end run: **NOT VERIFIED**.
+- Live Gemini runs on two test folders: **VERIFIED (limited, user-reported)** — completed and produced reports; one run missed the division-by-zero issue, another missed `last_orders` with `count 0`. Full end-to-end/acceptance verification remains incomplete.
