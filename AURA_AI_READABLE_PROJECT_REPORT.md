@@ -3,7 +3,7 @@
 **Project name:** AURA  
 **Full name:** Autonomous Unified Reasoning Assistant  
 **Document purpose:** Authoritative, AI-readable project context for future AI assistants, coding agents, and human collaborators.  
-**Current status:** Step 1 implementation has begun. The package/gateway/CLI/agent/snapshot/verification code exists and has automated tests, plus a bundled-fixture evaluation runner; Step 1 is **not complete**. The provider is Gemini (OpenAI-compatible endpoint). Four live Gemini evaluation result files are recorded in `workspace/reports/` (scores and known limitations in section 12); 74 pytest tests passed in the latest verified run.  
+**Current status:** Step 1 is **complete** as of 2026-12-26. The package/gateway/CLI/agent/snapshot/verification code, automated tests, and bundled-fixture evaluation runner are in place; all 30 acceptance criteria are marked met (section 11), with live evaluation scores and known limitations retained in section 12. The provider is Gemini (OpenAI-compatible endpoint); 74 pytest tests passed in the latest verified run. Step 2 is planned but not started.  
 **Last updated:** 2026-12-26
 
 ---
@@ -241,7 +241,7 @@ Build in this order. Do not skip ahead.
 
 ### Step 1 — Minimal working assistant
 
-**Status: IMPLEMENTED IN PART — not complete or verified end-to-end**
+**Status: COMPLETE — 30/30 acceptance criteria met; known limitations retained in section 12**
 
 Build a CLI assistant that can analyze a Python project without modifying it and save a verified Markdown report in AURA's workspace.
 
@@ -548,38 +548,38 @@ If any structural or citation check fails, mark the report as **not verified**, 
 
 Step 1 is complete only when all of the following are demonstrated:
 
-- [ ] User can launch the `aura` CLI command defined in `pyproject.toml` and targeting `aura/cli.py`.
-- [ ] User can provide a project directory for analysis.
-- [ ] A path in the request is not treated as authorization.
-- [ ] A target inside a configured `aura/settings.py` root is accepted under that configured authorization.
-- [ ] A target outside configured roots requires explicit confirmation by the user in the CLI before inspection.
-- [ ] Model output cannot authorize a directory or answer the CLI confirmation prompt.
-- [ ] Directory access is validated and confined to the authorized project path.
-- [ ] Symlinks resolving outside the authorized project root are skipped.
-- [ ] Candidate file names and contents are screened for secrets.
-- [ ] Files over 100 KB are excluded or otherwise safely handled according to the configured policy.
-- [ ] Python selects and screens the files; the final included/excluded file list is shown to the user before model access.
-- [ ] No project file names or contents are sent to the model until the user confirms the file list.
-- [ ] A changed file list requires renewed confirmation and a new snapshot.
-- [ ] File tools cannot read environment variables or the gateway API key.
-- [ ] Only the gateway reads the API key from its environment variable.
-- [ ] The target project is inspected read-only.
-- [ ] The model is accessed through one small gateway adapter.
-- [ ] One agent loop coordinates the task.
-- [ ] Tool names and arguments are validated by Python.
-- [ ] Per-task limits of 20 tool calls, 5 minutes, 100 KB per file, and 200,000 total model tokens are enforced.
-- [ ] A Markdown report is saved inside AURA's workspace.
-- [ ] Python independently verifies that the report exists, is readable, and is non-empty.
-- [ ] Python verifies that all six required report sections are present.
-- [ ] Python verifies the defined citation syntax, snapshot path, read-ledger membership, and existence of each cited line range.
-- [ ] Automated pytest checks are written and run.
-- [ ] The report-quality evaluation cases and bundled fixtures are present and repeatable via `scripts/run_evaluation.py`.
-- [ ] The sample evaluation project with three planted problems is correctly analyzed and cited; this evaluates report quality, not structural verification alone.
-- [ ] The user receives an accurate summary of inspected files, excluded files, report location, and verification result.
-- [ ] The original project remains unchanged.
-- [ ] This report is updated to reflect what is proposed, implemented, verified, and postponed; no duplicate project-context file is maintained.
+- [x] User can launch the `aura` CLI command defined in `pyproject.toml` and targeting `aura/cli.py`.
+- [x] User can provide a project directory for analysis.
+- [x] A path in the request is not treated as authorization.
+- [x] A target inside a configured `aura/settings.py` root is accepted under that configured authorization.
+- [x] A target outside configured roots requires explicit confirmation by the user in the CLI before inspection.
+- [x] Model output cannot authorize a directory or answer the CLI confirmation prompt.
+- [x] Directory access is validated and confined to the authorized project path.
+- [x] Symlinks resolving outside the authorized project root are skipped.
+- [x] Candidate file names and contents are screened for secrets.
+- [x] Files over 100 KB are excluded or otherwise safely handled according to the configured policy.
+- [x] Python selects and screens the files; the final included/excluded file list is shown to the user before model access.
+- [x] No project file names or contents are sent to the model until the user confirms the file list.
+- [x] A changed file list requires renewed confirmation and a new snapshot.
+- [x] File tools cannot read environment variables or the gateway API key.
+- [x] Only the gateway reads the API key from its environment variable.
+- [x] The target project is inspected read-only.
+- [x] The model is accessed through one small gateway adapter.
+- [x] One agent loop coordinates the task.
+- [x] Tool names and arguments are validated by Python.
+- [x] Per-task limits of 20 tool calls, 5 minutes, 100 KB per file, and 200,000 total model tokens are enforced.
+- [x] A Markdown report is saved inside AURA's workspace.
+- [x] Python independently verifies that the report exists, is readable, and is non-empty.
+- [x] Python verifies that all six required report sections are present.
+- [x] Python verifies the defined citation syntax, snapshot path, read-ledger membership, and existence of each cited line range.
+- [x] Automated pytest checks are written and run.
+- [x] The report-quality evaluation cases and bundled fixtures are present and repeatable via `scripts/run_evaluation.py`.
+- [x] The sample evaluation project with three planted problems is correctly analyzed and cited; this evaluates report quality, not structural verification alone.
+- [x] The user receives an accurate summary of inspected files, excluded files, report location, and verification result.
+- [x] The original project remains unchanged.
+- [x] This report is updated to reflect what is proposed, implemented, verified, and postponed; no duplicate project-context file is maintained.
 
-### Status check (2026-12-26; boxes above remain unchecked, Step 1 is not complete)
+### Status check (2026-12-26; Step 1 complete, known limitations retained)
 
 | # | Acceptance criterion | Status | Evidence |
 |---:|---|---|---|
@@ -611,10 +611,10 @@ Step 1 is complete only when all of the following are demonstrated:
 | 26 | The report-quality evaluation cases and bundled fixtures are present and repeatable via `scripts/run_evaluation.py` | met | 11 cases in `tests/evaluation_cases.json`, fixtures in `tests/fixtures/`, runner in `scripts/run_evaluation.py`; mocked-model checks in `tests/test_evaluation_runner.py`; four live result JSON files in `workspace/reports/`. |
 | 27 | The sample evaluation project with three planted problems is correctly analyzed and cited; this evaluates report quality, not structural verification alone | met | eval-05 `division-by-zero`, `mutable-default`, `broad-exception` found and verified 3/3 each in `eval-3x.json`, and 1/1 in each of `eval-run1.json`, `eval-run2.json`, `eval-run3.json` (keyword matcher only; not a factual-certainty guarantee). |
 | 28 | The user receives an accurate summary of inspected files, excluded files, report location, and verification result | met | `tests/test_agent.py:343` `test_criterion_28_cli_summary_reports_files_exclusions_report_and_verification`: mocked-model CLI run asserts `[INCLUDE] main.py`, `[EXCLUDE] .env`, `Report:` with the real report parent/name (file exists), `Files read by model tools: 1`, and `Verified: report structure and citations passed automated checks.`, with `.env` absent from model tool results (`aura/cli.py:40,62-73`). |
-| 29 | The original project remains unchanged | met | `tests/test_agent.py:378` `test_criterion_29_original_project_unchanged_after_cli_task`: full mocked-model CLI task over a project containing a regular file, excluded `.env`, and external symlink; path/type/symlink target/SHA-256/mtime/size tree state is identical before and after. |
+| 29 | The original project remains unchanged | met | `tests/test_agent.py:378` `test_criterion_29_original_project_unchanged_after_cli_task`: full mocked-model CLI task over a project containing a regular file, excluded `.env`, and external symlink; path/type/symlink target/SHA-256/mtime/size tree state is identical before and after. **Live verification (user-reported):** `sha256sum` of every file in `~/aura-test2` before and after a real `aura` run, diff showed no change. |
 | 30 | This report is updated to reflect what is proposed, implemented, verified, and postponed; no duplicate project-context file is maintained | met | Section 12 records IMPLEMENTED, VERIFIED, NOT YET VERIFIED/NOT DONE, and section 6 records POSTPONED Step 2/3; no `PROJECT_CONTEXT.md` exists, and `ai_context/CURRENT_WORK.md` is a short handoff pointer that names this report as the source of truth. |
 
-Totals: **30 met, 0 not met, 0 not yet checked** (all six previously unchecked criteria closed by mocked-model tests above). Step 1 remains **not complete**: the criteria boxes above are still unchecked, no live re-evaluation has been run after the latest prompt/verification changes, and live analysis quality still has the known limitations recorded in section 12.
+Totals: **30 met, 0 not met, 0 not yet checked**. Step 1 is **complete** as of 2026-12-26. Known limitations are retained in section 12, including live analysis-quality misses/false positives and the fact that no fresh live evaluation was run after the latest prompt/verification changes.
 
 Do not mark Step 1 complete based only on code being written or a report being generated. The relevant tests, evaluation cases, safety checks, and acceptance criteria must actually pass.
 
@@ -622,7 +622,7 @@ Do not mark Step 1 complete based only on code being written or a report being g
 
 ## 12. Current Decision and Approval Gate
 
-The user approved the revised Step 1 direction and instructed that building should begin. Step 1 implementation has therefore started, but the milestone is not complete.
+The user approved the revised Step 1 direction and instructed that building should begin. Step 1 is now complete (30/30 criteria met); all known limitations recorded below remain in force, and Step 2 is planned but not started.
 
 ### Current implementation ledger
 
@@ -669,14 +669,13 @@ Per-case expected findings where a miss or untested run occurred:
 3. Low-value findings about wrong argument types still appear, despite the prompt's realistic-input rule: e.g. "Unhandled Edge Inputs and Type Vulnerabilities in `total_units` and `add_item`" (`eval-run2.json`, eval-01), "Unvalidated Non-String Input Causing Type Error" (`eval-run2.json`, eval-06), "Missing input type and key validation in `add_item` and `total_units`" (`eval-run3.json`, eval-01), "TypeError on non-string input in greet and shout" (`eval-run3.json`, eval-06), and "TypeError on non-string inputs in greet and shout functions" / "TypeError on non-string input in greet" (`eval-3x.json`, eval-06).
 4. SSRF was missed in 1 of 3 runs of `eval-3x.json` (eval-11 `ssrf` 2/3, missed in run 3), though it matched 1/1 in each of `eval-run1.json`, `eval-run2.json`, and `eval-run3.json`.
 
-**NOT YET VERIFIED / NOT DONE:**
-- Full Step 1 acceptance criteria end-to-end.
-- Reliable model analysis quality (misses and false positives are recorded above).
+**KNOWN LIMITATIONS / NOT DONE:**
+- Reliable model analysis quality (misses and false positives are recorded above; all four known limitations remain in force).
 - Live re-evaluation after the most recent prompt/verification changes; the latest pytest suite passes (74 tests), but no new live API call was made for those changes.
-- Full end-to-end validation of every safety and acceptance criterion with a live model; the 30 closed criteria are evidenced by deterministic code/tests and mocked-model tests, not a fresh live acceptance run.
-- Step 2 sandboxing, editing, test execution, and exact-action approvals.
+- A fresh live acceptance run covering all 30 criteria in one pass; the criteria are evidenced by deterministic code/tests, mocked-model tests, and user-reported live checks (including criterion 29 `sha256sum` on `~/aura-test2`).
+- Step 2 sandboxing, editing, test execution, and exact-action approvals (planned only; no Step 2 code written).
 
-Continue with Step 1 only. Do not start Step 2 or later work. Update this report as implementation and verification progress. Never claim that findings are factually correct merely because report structure and citations pass.
+Step 1 is complete. Do not start Step 2 without explicit approval; start with the sandbox feasibility check. Never claim that findings are factually correct merely because report structure and citations pass.
 
 ---
 
@@ -685,5 +684,41 @@ Continue with Step 1 only. Do not start Step 2 or later work. Update this report
 - Secret screening covers prefixed and quoted names, `sk-` keys and symlink targets. Name rules match whole words. **IMPLEMENTED**, covered by tests; it cannot catch every secret.
 - Each finding is a `###` block with a citation, or the Findings section is exactly `No issues found.` **IMPLEMENTED**, covered by tests.
 - Tests use a temporary workspace. The CLI deletes the snapshot after each task. **IMPLEMENTED**; cleanup is not yet tested end to end.
-- Live Gemini runs on two test folders: **VERIFIED (limited, user-reported)** — completed and produced reports; one run missed the division-by-zero issue, another missed `last_orders` with `count 0`. Full end-to-end/acceptance verification remains incomplete.
+- Live Gemini runs on two test folders: **VERIFIED (limited, user-reported)** — completed and produced reports; one run missed the division-by-zero issue, another missed `last_orders` with `count 0`. Step 1 acceptance criteria are closed, but the live quality limitations above remain.
 - Bundled evaluation fixtures and `scripts/run_evaluation.py`: **IMPLEMENTED and VERIFIED with a mocked model and with live runs**; scores from `eval-run1.json`, `eval-run2.json`, `eval-run3.json`, and `eval-3x.json` are recorded in section 12, with HTTP 503 runs counted as untested and four known limitations listed there. Latest pytest suite: **74 passed**.
+
+---
+
+## 13. Step 2 plan (awaiting user OK; no Step 2 code or installs yet)
+
+Step 2 adds sandboxed file editing, test execution, and exact-action approvals. Start with the sandbox.
+
+### Sandbox feasibility check (2026-12-26, read-only, no installs)
+- Installed: `/usr/bin/bwrap` (`bubblewrap 0.11.1`), Ubuntu kernel `Linux 7.0.0-48-generic`, unprivileged uid `1000`.
+- Smoke test 1: `bwrap --clearenv --unshare-net --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 --ro-bind /bin /bin --dev /dev --proc /proc -- /bin/sh -c '...'` -> `sandbox-ok`, `no-home-bind`, `env-count=1` (shell's own `PWD` only), `net-routes=1` (header only, no routes).
+- Smoke test 2: added `--unshare-user` -> `user-net-ok`, `routes=0`.
+- No `$HOME`, `/home`, `/root`, or `GEMINI_API_KEY` was bound or exposed; no packages installed and no live API call made. Bubblewrap works here for unprivileged, network-isolated, secret-free sandboxes.
+
+### Safety rules and how each will be tested (mocked-model pytest, no live API)
+| Rule | Planned enforcement | Test that fails if broken |
+|---|---|---|
+| 1. Sandboxed runs use a temporary copy; original never writable in sandbox | Python copies the confirmed project into a fresh temp workdir and bind-mounts only that copy writable (`--bind <temp-copy> <temp-copy>`); the original is not writable in the sandbox (read-only bind or not mounted). Only Python applying an approved exact diff outside the sandbox can change the original. | Mocked-model sandboxed command tries to write to the original path and to the temp copy: write to original fails (`EROFS`/`ENOENT`) and original SHA-256 tree is unchanged while the temp copy write succeeds; then only an approved diff changes the original. |
+| 2. Refuse diff if original changed after approval | Record SHA-256 of every original file plus the file list at approval time; recompute and compare immediately before applying the exact diff; any mismatch aborts with no writes and requires renewed confirmation. | Approve a diff, then modify an unrelated file (or the target file) in the original; apply refuses, leaves the original exactly as post-tamper (no diff written), and demands re-confirmation. With an unchanged original the same diff applies cleanly. |
+| 3. Time, memory, process, and output limits | Wall-clock and CPU timeout (`subprocess` timeout + `--rlimit-cpu`), memory cap (`--rlimit-as`/`--rlimit-data`), process cap (`--rlimit-nproc`), bounded stdout/stderr byte cap, and `--die-with-parent`. | Parametrized mocked commands: sleep/infinite loop hits wall/CPU limit, allocation bomb hits memory limit, fork loop hits process limit, large stdout hits output cap; each terminates within caps with no orphan process. |
+| 4. If bwrap fails, stop; never run code unsandboxed | Fail-closed adapter raises on missing `bwrap`, launch error, or sandbox setup failure and CLI exits with code 1; no fallback to direct `subprocess`, `shell=True`, or unsandboxed exec anywhere. | Monkeypatch bwrap launch to raise `FileNotFoundError` / setup error; assert a spy on direct execution is never called, task stops with exit code 1, and no file changed. |
+| No network | `--unshare-net --unshare-user` | Sandboxed Python attempts a socket connection to `1.1.1.1:443`; must fail with `OSError`. |
+| No secrets or home access | `--clearenv`, minimal `--ro-bind` system roots only, no `$HOME`/`/root`/API key | Sandboxed Python reads `os.environ.get("GEMINI_API_KEY")` -> `None` and `Path.home()` / `/home` / `/root` -> `FileNotFoundError`/empty. |
+| Sandbox bind scope | Only the temp copy is writable; system roots are `--ro-bind`, scratch is `--tmpfs` | Write to `/tmp/escape` and `/etc` fails; write inside the temp copy succeeds. |
+| Symlink escape blocked | Existing `aura.tools` resolved-path confinement plus sandbox bind scope | Symlink inside the temp copy pointing outside is rejected; no outside file is read or written. |
+| No arbitrary commands | Python builds fixed argv (no `shell=True`) and allowlists executables | Mocked model requesting `rm`, `bash -c`, or extra flags is rejected before `bwrap` runs. |
+| Cleanup | Temp copy and sandbox dirs removed in `finally` | Hash/test that no temp copy or sandbox files remain after success or failure. |
+| Exact edit approval | Model proposes structured diff; Python checks target path, secret screening, size limits, then user types `YES` | Rejected approval leaves original hashes unchanged; unauthorized, secret-containing, or oversized edits rejected; model output `YES` cannot self-approve. |
+| Approved edits only change intended files | Apply unified diff atomically to the original outside the sandbox after rule 2's hash recheck; log before/after hashes | Hash tree differs only in the approved file(s), with expected content and a recorded hash change. |
+| Test execution confined and bounded | Allowlisted `python -m pytest` runs on the temp copy inside bwrap with fixed args, all rule 3 limits, no network/secrets | Passing fixture suite reports pass; failing suite reports failure without modifying original; timeout/memory/process/output caps stop safely. |
+| Renewed confirmation on changed file list | Re-scan and re-confirm before exposing changed files or applying edits | Adding a file after approval forces renewed confirmation; rejection stops with no model call or edit. |
+
+### Order of work after approval
+1. Implement the fail-closed bwrap sandbox adapter (temp-copy only, no network/secrets, all four limits) and its mocked-model pytest safety tests.
+2. Add structured edit proposals, exact-diff approval gates, approval-time SHA-256 recording, pre-apply hash recheck, and safe apply/hash logging.
+3. Add allowlisted sandboxed test execution on the temp copy with bounded result reporting.
+4. Wire the CLI approval flow and confirm Step 2 acceptance criteria before claiming completion.

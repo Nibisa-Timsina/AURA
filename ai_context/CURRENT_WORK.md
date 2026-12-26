@@ -1,6 +1,6 @@
 # Current work and next steps (for AI assistants)
 
-Source of truth: `AURA_AI_READABLE_PROJECT_REPORT.md`. Work on **Step 1 only**; do not start Step 2.
+Source of truth: `AURA_AI_READABLE_PROJECT_REPORT.md`. Step 1 is **complete** (30/30 criteria met, known limitations retained in section 12); Step 2 is planned in section 13 and awaiting user OK — no Step 2 code or installs yet.
 
 ## What we are doing
 Building AURA's first milestone: a small, read-only Python project-analysis CLI. The LLM proposes tool calls; Python owns directory authorization, secret screening, confirmed file lists, immutable snapshots, tool validation, resource limits, usage accounting, and independent structural/citation verification. Provider is Gemini via its OpenAI-compatible endpoint (`aura/gateway.py`, the only component that reads `GEMINI_API_KEY`).
@@ -23,9 +23,9 @@ Current focus: tightening report-quality checks after observed live-run misses (
 - Added tests in `tests/test_verification.py` and `tests/test_regressions.py`; `pytest`: **68 passed**, no live API call.
 
 ## What we are about to do
-1. When the user chooses to run live evaluation: `python scripts/run_evaluation.py` (requires `GEMINI_API_KEY` in the user's environment; the assistant must never read or print it, and must not make live calls unless asked).
-2. Judge live-run results: which expected bugs were missed, false positives, and citation errors; then improve prompts/verification incrementally with mocked-model tests.
-3. Work through the remaining Step 1 acceptance checklist in section 11 of the project report. Step 1 is **not complete**.
+1. Wait for the user's OK on the Step 2 plan in section 13 of `AURA_AI_READABLE_PROJECT_REPORT.md`; do not write Step 2 code or install anything until approved.
+2. Begin with the bubblewrap sandbox adapter and its mocked-model safety tests (`/usr/bin/bwrap` 0.11.1 already works unprivileged with `--clearenv --unshare-user --unshare-net`; no network, no `$HOME`/secrets).
+3. Never read, print, or save `GEMINI_API_KEY`; no live API calls unless explicitly asked.
 
 ## Constraints to keep
 - No new dependencies without asking first.
