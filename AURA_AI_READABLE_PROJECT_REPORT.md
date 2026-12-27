@@ -689,9 +689,9 @@ Step 1 is complete. Do not start Step 2 without explicit approval; start with th
 
 ---
 
-## 13. Step 2 status (items 1-4 built; not complete)
+## 13. Step 2 complete (items 1-4 + renewed confirmation; limitations retained)
 
-Step 2 adds sandboxed file editing, test execution, exact-action approvals, and renewed confirmation on changed file lists. Items 1 (the sandbox), 2 (safe file editing), 3 (sandboxed pytest), 4 (CLI connection with `aura edit`, `aura test`, `aura undo`), and the renewed-confirmation re-checks are built. **Step 2 is not marked complete**: row 19 (user acceptance sign-off) is still `not checked` and retained limitations apply; this assistant made no live API call (the user's live-Gemini trial is recorded below).
+Step 2 adds sandboxed file editing, test execution, exact-action approvals, and renewed confirmation on changed file lists. Items 1 (the sandbox), 2 (safe file editing), 3 (sandboxed pytest), 4 (CLI connection with `aura edit`, `aura test`, `aura undo`), and the renewed-confirmation re-checks are built and accepted by the user. **Step 2 is complete** (row 19 met); all known sandbox and Step 1 limitations below are retained, and Step 3 is not started. This assistant made no live API call; the live trials below are user-reported.
 
 ### Sandbox feasibility check (2026-12-26, read-only, no installs)
 - Installed: `/usr/bin/bwrap` (`bubblewrap 0.11.1`), `/usr/bin/systemd-run`, Ubuntu kernel `Linux 7.0.0-48-generic`, unprivileged uid `1000`. `bwrap --help` confirms **no `--rlimit-*` flags**.
@@ -721,7 +721,7 @@ Step 2 adds sandboxed file editing, test execution, exact-action approvals, and 
 2. **Built (item 2):** `aura/editing.py` + `tests/test_editing.py` — confirmed-file-only edit proposals, Python-side path/symlink/secret/size rejection, exact full diff (control codes stripped only), exact typed-`YES` one-time approval, base-hash recheck, atomic mode-preserving write, external backup.
 3. **Built (item 3):** `aura/testing.py` + `tests/test_testing.py` — fixed `python3 -m pytest` in the existing sandbox, read-only `/aura-testlib` prepared from metadata-verified installed packages, `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` via `bwrap --setenv`, typed-`YES` gate, full temp cleanup, screened output, four distinct result statuses.
 4. **Built (item 4):** `aura/cli.py`, `aura/prompts.py`, `aura/agent.py`, `aura/editing.py`, `aura/settings.py`, `.gitignore` + `tests/test_cli_step2.py` — default read-only analysis untouched; explicit `aura edit`, `aura test`, `aura undo`; `run_edit_proposal()` limited to `read_snapshot_files` + `propose_edit`; exact typed `YES` per write/test run/undo; full diff via `typer.echo` before approval, backup path after write; `Will restore:` shown before undo `YES`; undo restricted to `BACKUPS_DIR` and old/new hash checks; clear `Write failed:` messages with backup location on `OSError`; `workspace/backups/` gitignored; `packaging>=20.0,<27.0` declared in `pyproject.toml` (nothing installed).
-5. **Built (renewed confirmation):** `aura/cli.py` + `aura/testing.py` + `tests/test_cli_step2.py` — file-list and included-file SHA-256 captured at confirmation; re-check after list `YES` before snapshot/model, after diff `YES` before write, and after test-run `YES` before run; snapshot and sandbox copies verified against captured hashes; added/removed/changed/unchanged controls at each point. Step 2 acceptance is **not yet complete** (row 19 in the status table below).
+5. **Built (renewed confirmation):** `aura/cli.py` + `aura/testing.py` + `tests/test_cli_step2.py` — file-list and included-file SHA-256 captured at confirmation; re-check after list `YES` before snapshot/model, after diff `YES` before write, and after test-run `YES` before run; snapshot and sandbox copies verified against captured hashes; added/removed/changed/unchanged controls at each point. Step 2 accepted by the user (row 19 in the status table below).
 
 ### Real live-Gemini trial (reported by the user, 2026-12-27; no live API call by this assistant)
 The user ran AURA with live Gemini on `shop.py`:
@@ -730,6 +730,7 @@ The user ran AURA with live Gemini on `shop.py`:
 3. `aura test` showed **1 passed and 1 failed**.
 4. `aura edit` applied the fix again.
 5. `aura test` showed **2 passed**.
+6. Renewed-confirmation acceptance check: the user ran `aura test`, added a file at the run prompt, typed `YES`, and AURA stopped with **"Confirmed file list or file contents changed"** (no pytest run). The user accepted Step 2.
 
 ### Mocked CLI trial (scripted model, no live API call, 2026-12-27)
 Not a real-model trial; a local test of `aura edit` / `aura test` / `aura undo` on a harmless temporary fixture `test_demo.py` with two tests and a scripted `propose_edit` response. Original file SHA-256: `7776b22b5fa923fb09feae0561a796949d073e89cc01180900e9618bab452793`.
@@ -761,7 +762,7 @@ Not a real-model trial; a local test of `aura edit` / `aura test` / `aura undo` 
 | 16. `workspace/backups/` gitignored; `packaging` declared; nothing installed | **met** | `.gitignore` contains `workspace/backups/`; `pyproject.toml` declares `packaging>=20.0,<27.0`; `tests/test_cli_step2.py:test_gitignore_includes_workspace_backups`. |
 | 17. Renewed confirmation on changed file list; snapshot and sandbox copies match hashes captured at confirmation | **met** | `aura/cli.py` `ConfirmedProject`, `_verify_confirmation()`, `_confirmed_scan()` re-check after list `YES`, after diff `YES` before write, and after test-run `YES` before run; `aura/testing.py:run_pytest(expected_hashes=...)` checks sandbox copy hashes; `tests/test_cli_step2.py` added/removed/changed/unchanged tests at each point plus snapshot/sandbox hash-tamper tests. |
 | 18. Real live-model API end-to-end run | **met** | User's live-Gemini trial above (`aura edit` fixed `count=0` in `last_orders`, `aura undo` restored `shop.py`, `aura test` 1 passed + 1 failed, re-applied fix, `aura test` 2 passed); this assistant made no live API call. |
-| 19. Step 2 user acceptance sign-off | **not checked** | Step 2 is intentionally not marked complete. |
+| 19. Step 2 user acceptance sign-off | **met** | User accepted Step 2 after the live-Gemini trial and the `aura test` added-file-at-run-prompt check, which stopped with "Confirmed file list or file contents changed"; Step 3 not started; known limitations retained. |
 
 Latest plain pytest suite for section 13: **193 passed** (`.venv/bin/python -m pytest`). No live API call by this assistant; no commit.
 

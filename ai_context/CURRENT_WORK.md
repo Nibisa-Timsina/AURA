@@ -1,11 +1,11 @@
 # Current work and next steps (for AI assistants)
 
-Source of truth: `AURA_AI_READABLE_PROJECT_REPORT.md`. Step 1 is **complete** (30/30 criteria met, known limitations retained in section 12); Step 2 items 1-4 are built (sandbox, safe editing, sandboxed pytest, CLI `edit`/`test`/`undo`) with a real trial and safety-rule status table in section 13, but Step 2 is **not complete**.
+Source of truth: `AURA_AI_READABLE_PROJECT_REPORT.md`. Step 1 is **complete** (30/30 criteria met, known limitations retained in section 12); Step 2 is **complete and accepted by the user** (sandbox, safe editing, sandboxed pytest, CLI `edit`/`test`/`undo`, renewed confirmation, live-Gemini trial and added-file-at-run-prompt check, 19/19 status rows met in section 13), with all known sandbox and Step 1 limitations retained. Step 3 is **not started**.
 
 ## What we are doing
 Building AURA's first milestone: a small, read-only Python project-analysis CLI. The LLM proposes tool calls; Python owns directory authorization, secret screening, confirmed file lists, immutable snapshots, tool validation, resource limits, usage accounting, and independent structural/citation verification. Provider is Gemini via its OpenAI-compatible endpoint (`aura/gateway.py`, the only component that reads `GEMINI_API_KEY`).
 
-Current focus: tightening report-quality checks after observed live-run misses (division by zero, `count=0` slicing, quoted-code/citation quality).
+Current status: Step 2 accepted; known Step 1 and sandbox limitations retained in the report; no Step 3 until approved.
 
 ## What was just completed
 - Added 11 synthetic, secret-free fixtures under `tests/fixtures/` (no bug-revealing comments), including `shop_example/` (discount math, `count=0` slicing, removing while looping, `"is"` for strings) and `ssrf_stale_retry/` (user-controlled fetch target, stale retry error).
@@ -23,9 +23,8 @@ Current focus: tightening report-quality checks after observed live-run misses (
 - Added tests in `tests/test_verification.py` and `tests/test_regressions.py`; `pytest`: **68 passed**, no live API call.
 
 ## What we are about to do
-1. Wait for the user's OK on the Step 2 plan in section 13 of `AURA_AI_READABLE_PROJECT_REPORT.md`; do not write Step 2 code or install anything until approved.
-2. Begin with the bubblewrap sandbox adapter and its mocked-model safety tests (`/usr/bin/bwrap` 0.11.1 already works unprivileged with `--clearenv --unshare-user --unshare-net`; no network, no `$HOME`/secrets).
-3. Never read, print, or save `GEMINI_API_KEY`; no live API calls unless explicitly asked.
+1. Nothing until the user explicitly approves Step 3; Step 2 is complete and accepted, and Step 3 is not started.
+2. Never read, print, or save `GEMINI_API_KEY`; no live API calls unless explicitly asked.
 
 ## Constraints to keep
 - No new dependencies without asking first.
