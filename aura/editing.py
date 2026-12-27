@@ -13,8 +13,6 @@ import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
-from rich.markup import escape as escape_rich_markup
-
 from . import settings
 from .tools import _secret_content_reason, _secret_name_reason
 
@@ -65,6 +63,13 @@ class EditResult:
     old_sha256: str
     new_sha256: str
     backup_path: Path
+
+
+@dataclass(frozen=True)
+class UndoResult:
+    target_path: Path
+    backup_path: Path
+    restored_sha256: str
 
 
 def _sha256(data: bytes) -> str:
@@ -128,8 +133,7 @@ def _unsafe_content_reason(text: str, original_text: str) -> str | None:
 
 def sanitize_display(text: str) -> str:
     cleaned = _ANSI_RE.sub("", text)
-    cleaned = _CONTROL_RE.sub("", cleaned)
-    return escape_rich_markup(cleaned)
+    return _CONTROL_RE.sub("", cleaned)
 
 
 def parse_edit_proposal(model_message: dict) -> EditProposal:
@@ -378,4 +382,129 @@ def apply_edit(
         old_sha256=approval.base_sha256,
         new_sha256=_sha256(approval.new_bytes),
         backup_path=backup_path,
+    )
+
+
+def _resolve_backup_in_dir(backup_path: Path | str, backups_dir: Path | None = None) -> tuple[Path, Path]:
+    text = str(backup_path)
+    if not text:
+        raise EditingError("Backup path is empty.")
+    backups_base = Path(backups_dir) if backups_dir is not None else settings.BACKUPS_DIR
+    if not backups_base.is_dir():
+        raise EditingError("Backups directory does not exist.")
+    backups_root = backups_base.resolve(strict=True)
+    raw_backup = Path(text)
+    if raw_backup.is_symlink():
+        raise EditingError("Symlink backup refused.")
+    if raw_backup.is_absolute():
+        if _is_within(raw_backup, backups_base):
+            _refuse_symlinks(backups_base, raw_backup.relative_to(backups_base))
+        elif _is_within(raw_backup, backups_root):
+            _refuse_symlinks(backups_root, raw_backup.relative_to(backups_root))
+        else:
+            raise EditingError("Backup must be inside BACKUPS_DIR.")
+    else:
+        if any(part == ".." for part in raw_backup.parts):
+            raise EditingError("Backup must be inside BACKUPS_DIR.")
+        _refuse_symlinks(backups_root, raw_backup)
+        raw_backup = backups_root / raw_backup
+    try:
+        resolved_backup = raw_backup.resolve(strict=True)
+    except OSError as exc:
+        raise EditingError("Backup file does not exist.") from exc
+    if resolved_backup == backups_root or not _is_within(resolved_backup, backups_root):
+        raise EditingError("Backup must be inside BACKUPS_DIR.")
+    if not resolved_backup.is_file():
+        raise EditingError("Backup is not a regular file.")
+    return backups_root, resolved_backup
+
+
+def record_undo(edit_result: EditResult, target_path: Path, *, backups_dir: Path | None = None) -> Path:
+    backups_root, resolved_backup = _resolve_backup_in_dir(edit_result.backup_path, backups_dir=backups_dir)
+    raw_target = Path(target_path)
+    if raw_target.is_symlink():
+        raise EditingError("Target path cannot be a symlink.")
+    resolved_target = raw_target.resolve(strict=True)
+    if not resolved_target.is_file():
+        raise EditingError("Target path is not a regular file.")
+    original_mode = stat.S_IMODE(resolved_backup.stat().st_mode)
+    sidecar = resolved_backup.with_name(resolved_backup.name + ".undo.json")
+    if sidecar.is_symlink() or not _is_within(sidecar, backups_root):
+        raise EditingError("Undo record path is invalid.")
+    payload = {
+        "target_path": str(resolved_target),
+        "backup_path": str(resolved_backup),
+        "old_sha256": edit_result.old_sha256,
+        "new_sha256": edit_result.new_sha256,
+        "mode": original_mode,
+    }
+    temp_path = sidecar.parent / f".aura-undo-meta-{uuid.uuid4().hex}.tmp"
+    try:
+        temp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        os.chmod(temp_path, 0o600)
+        os.replace(temp_path, sidecar)
+    except Exception:
+        temp_path.unlink(missing_ok=True)
+        raise
+    return sidecar
+
+
+def undo_edit(backup_path: Path | str, typed_confirmation: str, *, backups_dir: Path | None = None) -> UndoResult:
+    if typed_confirmation != "YES":
+        raise EditingError("Undo not approved: exact YES confirmation required.")
+    backups_root, resolved_backup = _resolve_backup_in_dir(backup_path, backups_dir=backups_dir)
+    sidecar = resolved_backup.with_name(resolved_backup.name + ".undo.json")
+    if sidecar.is_symlink() or not sidecar.is_file():
+        raise EditingError("Undo record is missing or is a symlink.")
+    resolved_sidecar = sidecar.resolve(strict=True)
+    if not _is_within(resolved_sidecar, backups_root):
+        raise EditingError("Undo record must be inside BACKUPS_DIR.")
+    try:
+        record = json.loads(resolved_sidecar.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise EditingError("Undo record is unreadable or malformed.") from exc
+    expected_keys = {"target_path", "backup_path", "old_sha256", "new_sha256", "mode"}
+    if not isinstance(record, dict) or set(record) != expected_keys:
+        raise EditingError("Undo record schema is invalid.")
+    if (
+        not all(isinstance(record[k], str) for k in ("target_path", "backup_path", "old_sha256", "new_sha256"))
+        or not isinstance(record["mode"], int)
+        or not (0 <= record["mode"] <= 0o777)
+    ):
+        raise EditingError("Undo record field types are invalid.")
+    if Path(record["backup_path"]) != resolved_backup:
+        raise EditingError("Undo record does not match the backup path.")
+    backup_bytes = resolved_backup.read_bytes()
+    if len(backup_bytes) > settings.MAX_FILE_BYTES:
+        raise EditingError("Backup file exceeds the configured size limit.")
+    if _sha256(backup_bytes) != record["old_sha256"]:
+        raise EditingError("Backup hash does not match the recorded old hash.")
+
+    raw_target = Path(record["target_path"])
+    if not raw_target.is_absolute() or raw_target.is_symlink():
+        raise EditingError("Undo target path is invalid or is a symlink.")
+    try:
+        resolved_target = raw_target.resolve(strict=True)
+    except OSError as exc:
+        raise EditingError("Undo target file does not exist.") from exc
+    if resolved_target != raw_target or not resolved_target.is_file():
+        raise EditingError("Undo target is not the original regular file.")
+    if _is_within(resolved_target, backups_root) or _is_within(backups_root, resolved_target):
+        raise EditingError("Undo target overlaps BACKUPS_DIR.")
+    current = resolved_target.read_bytes()
+    if _sha256(current) != record["new_sha256"]:
+        raise EditingError("File changed since the edit; undo refused.")
+
+    temp_path = resolved_target.parent / f".aura-undo-{uuid.uuid4().hex}.tmp"
+    try:
+        temp_path.write_bytes(backup_bytes)
+        os.chmod(temp_path, record["mode"])
+        os.replace(temp_path, resolved_target)
+    except Exception:
+        temp_path.unlink(missing_ok=True)
+        raise
+    return UndoResult(
+        target_path=resolved_target,
+        backup_path=resolved_backup,
+        restored_sha256=record["old_sha256"],
     )

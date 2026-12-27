@@ -8,6 +8,7 @@ WORKSPACE_DIR = PROJECT_DIR / "workspace"
 REPORTS_DIR = WORKSPACE_DIR / "reports"
 SNAPSHOTS_DIR = WORKSPACE_DIR / "snapshots"
 TASK_LOGS_DIR = WORKSPACE_DIR / "task_logs"
+BACKUPS_DIR = WORKSPACE_DIR / "backups"
 
 # Add trusted roots here. A request path outside these roots requires a
 # separate, explicit confirmation in the CLI for that exact directory.

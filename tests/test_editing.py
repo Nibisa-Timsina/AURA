@@ -190,20 +190,26 @@ def test_rejects_oversized_edit_and_oversized_diff(tmp_path):
     assert list(backups.iterdir()) == []
 
 
-def test_full_diff_is_safe_from_control_codes_and_rich_markup(tmp_path):
+def test_full_diff_preserves_brackets_and_colons_while_removing_control_codes(tmp_path):
     project, snapshot, backups, manifest, target = setup_project(tmp_path)
     old = target.read_text(encoding="utf-8")
-    added = "".join(f"print('[bold red]line-{idx}')\n" for idx in range(25))
+    added = "".join(f"print(items[i], '[bold]line-{idx}', ':smile:')\n" for idx in range(25))
     model = FakeModel([proposal_call("app.py", make_diff(old, old + added))])
     approval = editing.prepare_edit(project, manifest, snapshot, parse(model))
     diff = approval.diff_text
 
-    assert "\\[bold red]" in diff
+    assert "[bold]" in diff
+    assert "\\[bold]" not in diff
+    assert "items[i]" in diff
+    assert ":smile:" in diff
     assert "\x1b" not in diff
     assert all(ord(char) >= 32 or char in "\n\t" for char in diff)
     for idx in range(25):
-        assert f"+print('\\[bold red]line-{idx}')" in diff
+        assert f"+print(items[i], '[bold]line-{idx}', ':smile:')" in diff
     assert "..." not in diff
+
+    cleaned = editing.sanitize_display("items[i] [bold] :smile: \x1b[31mred\x1b[0m\x07")
+    assert cleaned == "items[i] [bold] :smile: red"
 
 
 def test_only_exact_typed_yes_approves_once(tmp_path):

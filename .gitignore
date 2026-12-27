@@ -11,3 +11,4 @@ workspace/task_logs/
 .env
 .env.*
 workspace/reports/
+workspace/backups/

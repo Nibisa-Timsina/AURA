@@ -8,8 +8,8 @@ from rich.panel import Panel
 
 import shutil
 
-from . import settings
-from .agent import AgentError, run_analysis
+from . import editing, settings, testing
+from .agent import AgentError, run_analysis, run_edit_proposal
 from .gateway import GatewayError
 from .tools import authorize_project_path, create_snapshot, format_candidate_list, scan_project
 
@@ -17,12 +17,8 @@ app = typer.Typer(help="AURA — a small, safety-first AI assistant", no_args_is
 console = Console()
 
 
-@app.callback(invoke_without_command=True)
-def main() -> None:
-    console.print(Panel("AURA — Autonomous Unified Reasoning Assistant", subtitle="Step 1: read-only Python project analysis"))
-    task = typer.prompt("What would you like AURA to analyze?")
+def _confirm_project_and_scan(action_label: str):
     path_text = typer.prompt("Project directory path")
-
     try:
         project_root, inside_approved_root = authorize_project_path(path_text)
     except (OSError, ValueError) as exc:
@@ -31,7 +27,7 @@ def main() -> None:
 
     if not inside_approved_root:
         console.print(f"[yellow]This directory is not inside a root configured in aura/settings.py:[/yellow]\n{project_root}")
-        confirmation = typer.prompt("Authorize read-only inspection of this exact directory? Type YES to continue", default="NO")
+        confirmation = typer.prompt(f"Authorize {action_label} of this exact directory? Type YES to continue", default="NO")
         if confirmation != "YES":
             console.print("Directory not authorized. No files were inspected.")
             raise typer.Exit(code=1)
@@ -46,6 +42,17 @@ def main() -> None:
     if confirmation != "YES":
         console.print("File list not confirmed. No project content was sent to the model.")
         raise typer.Exit(code=1)
+
+    return project_root, scan
+
+
+@app.callback(invoke_without_command=True)
+def main(ctx: typer.Context) -> None:
+    if ctx.invoked_subcommand is not None:
+        return
+    console.print(Panel("AURA — Autonomous Unified Reasoning Assistant", subtitle="Step 1: read-only Python project analysis"))
+    task = typer.prompt("What would you like AURA to analyze?")
+    project_root, scan = _confirm_project_and_scan("read-only inspection")
 
     snapshot_dir = None
     try:
@@ -71,6 +78,80 @@ def main() -> None:
         for error in summary["verification_errors"]:
             console.print(f" - {error}", markup=False)
         raise typer.Exit(code=1)
+
+
+@app.command()
+def edit() -> None:
+    console.print(Panel("AURA — Autonomous Unified Reasoning Assistant", subtitle="Step 2: explicit edit-proposal mode"))
+    task = typer.prompt("What edit would you like AURA to propose?")
+    project_root, scan = _confirm_project_and_scan("edit-proposal inspection")
+
+    snapshot_dir = None
+    try:
+        task_id, snapshot_dir, manifest = create_snapshot(scan, [item.relative_path for item in scan.included])
+        approval, summary = run_edit_proposal(task, task_id, project_root, snapshot_dir, manifest)
+        typer.echo("--- Proposed diff ---")
+        typer.echo(approval.diff_text, nl=not approval.diff_text.endswith("\n"))
+        typer.echo("--- End diff ---")
+        confirmation = typer.prompt("Apply this exact diff to the project? Type YES", default="NO")
+        try:
+            approved = editing.approve_edit(approval, confirmation)
+        except editing.EditingError:
+            typer.echo("Edit cancelled. No files were changed.")
+            raise typer.Exit(code=1)
+        result = editing.apply_edit(project_root, manifest, snapshot_dir, approved, settings.BACKUPS_DIR)
+        try:
+            editing.record_undo(result, project_root / result.path, backups_dir=settings.BACKUPS_DIR)
+        except (editing.EditingError, OSError) as exc:
+            typer.echo(f"Warning: could not save undo record: {exc}")
+        typer.echo(f"Applied edit to: {result.path}")
+        typer.echo(f"Backup: {result.backup_path}")
+        console.print(f"Files read by model tools: {len(summary['files_read'])}")
+        console.print(f"Tool calls: {summary['tool_calls']}")
+        console.print(f"Cumulative tokens: {summary['cumulative_total_tokens']}")
+    except (ValueError, AgentError, GatewayError, editing.EditingError) as exc:
+        typer.echo(f"Edit stopped: {exc}")
+        raise typer.Exit(code=1) from exc
+    finally:
+        if snapshot_dir is not None:
+            shutil.rmtree(snapshot_dir, ignore_errors=True)
+
+
+@app.command()
+def test() -> None:
+    console.print(Panel("AURA — Autonomous Unified Reasoning Assistant", subtitle="Step 2: sandboxed pytest run"))
+    project_root, scan = _confirm_project_and_scan("sandboxed pytest inspection")
+
+    confirmation = typer.prompt("Run fixed python3 -m pytest in sandbox on these confirmed files? Type YES", default="NO")
+    if confirmation != "YES":
+        typer.echo("Test run cancelled. pytest was not executed.")
+        raise typer.Exit(code=1)
+
+    result = testing.run_pytest(project_root, [item.relative_path for item in scan.included], confirmation)
+    typer.echo(f"Status: {result.status.value}")
+    typer.echo(f"Counts: passed={result.passed} failed={result.failed} skipped={result.skipped} errors={result.errors}")
+    typer.echo(f"Reason: {result.reason}")
+    if result.output:
+        typer.echo("--- Test output ---")
+        typer.echo(result.output, nl=not result.output.endswith("\n"))
+        typer.echo("--- End output ---")
+    if result.status != testing.TestRunStatus.PASSED:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def undo(backup_path: str = typer.Argument(..., help="Backup file path inside workspace/backups/")) -> None:
+    console.print(Panel("AURA — Autonomous Unified Reasoning Assistant", subtitle="Step 2: undo approved edit"))
+    confirmation = typer.prompt(f"Restore backup {backup_path}? Type YES", default="NO")
+    if confirmation != "YES":
+        typer.echo("Undo cancelled. No files were changed.")
+        raise typer.Exit(code=1)
+    try:
+        restored = editing.undo_edit(backup_path, confirmation, backups_dir=settings.BACKUPS_DIR)
+    except (editing.EditingError, OSError) as exc:
+        typer.echo(f"Undo refused: {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"Restored: {restored.target_path}")
 
 
 if __name__ == "__main__":
