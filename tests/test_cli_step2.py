@@ -322,6 +322,100 @@ def test_undo_cli_requires_yes_restores_unchanged_and_refuses_changed(tmp_path, 
     assert "File changed since the edit" in refused_res.output
 
 
+def test_undo_cli_shows_target_before_yes(tmp_path, monkeypatch):
+    project, target, backups = setup_project(tmp_path, monkeypatch, "value = 1\n")
+    diff = make_diff("value = 1\n", "value = 2\n")
+    gw = ScriptedGateway([
+        {"role": "assistant", "content": None, "tool_calls": [make_call("propose_edit", {"path": "app.py", "unified_diff": diff})]},
+    ])
+    orig_edit = agent.run_edit_proposal
+    monkeypatch.setattr(
+        cli,
+        "run_edit_proposal",
+        lambda task, task_id, root, snap, manifest: orig_edit(task, task_id, root, snap, manifest, gateway=gw),
+    )
+    edit_res = CliRunner().invoke(cli.app, ["edit"], input=f"bump\n{project}\nYES\nYES\n")
+    assert edit_res.exit_code == 0, edit_res.output
+    backup_path = [line.removeprefix("Backup: ") for line in edit_res.output.splitlines() if line.startswith("Backup: ")][0]
+
+    result = CliRunner().invoke(cli.app, ["undo", backup_path], input="NO\n")
+    assert result.exit_code == 1
+    assert f"Will restore: {target.resolve()}" in result.output
+    assert result.output.index("Will restore:") < result.output.index("Type YES")
+    assert target.read_text(encoding="utf-8") == "value = 2\n"
+
+
+def test_edit_cli_reports_write_oserror_with_and_without_backup(tmp_path, monkeypatch):
+    project, target, backups = setup_project(tmp_path, monkeypatch, "value = 1\n")
+    diff = make_diff("value = 1\n", "value = 2\n")
+    orig_edit = agent.run_edit_proposal
+    monkeypatch.setattr(
+        cli,
+        "run_edit_proposal",
+        lambda task, task_id, root, snap, manifest: orig_edit(
+            task,
+            task_id,
+            root,
+            snap,
+            manifest,
+            gateway=ScriptedGateway([
+                {"role": "assistant", "content": None, "tool_calls": [make_call("propose_edit", {"path": "app.py", "unified_diff": diff})]},
+            ]),
+        ),
+    )
+
+    def fail_with_backup(*args, **kwargs):
+        backup = backups / "abc123-app.py.bak"
+        backup.write_text("value = 1\n", encoding="utf-8")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(editing, "apply_edit", fail_with_backup)
+    result = CliRunner().invoke(cli.app, ["edit"], input=f"bump\n{project}\nYES\nYES\n")
+    assert result.exit_code == 1
+    assert "Write failed: disk full" in result.output
+    assert f"Backup was made at: {backups / 'abc123-app.py.bak'}" in result.output
+    assert "Traceback" not in result.output
+
+    backups.joinpath("abc123-app.py.bak").unlink()
+
+    def fail_without_backup(*args, **kwargs):
+        raise OSError("permission denied")
+
+    monkeypatch.setattr(editing, "apply_edit", fail_without_backup)
+    result = CliRunner().invoke(cli.app, ["edit"], input=f"bump\n{project}\nYES\nYES\n")
+    assert result.exit_code == 1
+    assert "Write failed: permission denied" in result.output
+    assert "No backup was made." in result.output
+    assert "Traceback" not in result.output
+
+
+def test_undo_cli_reports_write_oserror_with_backup_location(tmp_path, monkeypatch):
+    project, target, backups = setup_project(tmp_path, monkeypatch, "value = 1\n")
+    diff = make_diff("value = 1\n", "value = 2\n")
+    gw = ScriptedGateway([
+        {"role": "assistant", "content": None, "tool_calls": [make_call("propose_edit", {"path": "app.py", "unified_diff": diff})]},
+    ])
+    orig_edit = agent.run_edit_proposal
+    monkeypatch.setattr(
+        cli,
+        "run_edit_proposal",
+        lambda task, task_id, root, snap, manifest: orig_edit(task, task_id, root, snap, manifest, gateway=gw),
+    )
+    edit_res = CliRunner().invoke(cli.app, ["edit"], input=f"bump\n{project}\nYES\nYES\n")
+    assert edit_res.exit_code == 0, edit_res.output
+    backup_path = [line.removeprefix("Backup: ") for line in edit_res.output.splitlines() if line.startswith("Backup: ")][0]
+
+    def fail_undo(*args, **kwargs):
+        raise OSError("permission denied")
+
+    monkeypatch.setattr(editing, "undo_edit", fail_undo)
+    result = CliRunner().invoke(cli.app, ["undo", backup_path], input="YES\n")
+    assert result.exit_code == 1
+    assert "Write failed: permission denied" in result.output
+    assert f"Backup is still at: {backup_path}" in result.output
+    assert "Traceback" not in result.output
+
+
 def test_undo_refuses_outside_backups_dir_symlink_and_hash_mismatch(tmp_path, monkeypatch):
     project, target, backups = setup_project(tmp_path, monkeypatch, "value = 1\n")
     diff = make_diff("value = 1\n", "value = 2\n")

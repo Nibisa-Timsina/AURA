@@ -72,6 +72,12 @@ class UndoResult:
     restored_sha256: str
 
 
+@dataclass(frozen=True)
+class UndoPreview:
+    target_path: Path
+    backup_path: Path
+
+
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -449,10 +455,19 @@ def record_undo(edit_result: EditResult, target_path: Path, *, backups_dir: Path
     return sidecar
 
 
-def undo_edit(backup_path: Path | str, typed_confirmation: str, *, backups_dir: Path | None = None) -> UndoResult:
-    if typed_confirmation != "YES":
-        raise EditingError("Undo not approved: exact YES confirmation required.")
-    backups_root, resolved_backup = _resolve_backup_in_dir(backup_path, backups_dir=backups_dir)
+def list_backups(*, backups_dir: Path | None = None) -> set[Path]:
+    base = Path(backups_dir) if backups_dir is not None else settings.BACKUPS_DIR
+    if not base.is_dir():
+        return set()
+    root = base.resolve(strict=True)
+    return {
+        path
+        for path in root.iterdir()
+        if path.is_file() and not path.is_symlink() and path.name.endswith(".bak")
+    }
+
+
+def _read_undo_record(resolved_backup: Path, backups_root: Path) -> dict:
     sidecar = resolved_backup.with_name(resolved_backup.name + ".undo.json")
     if sidecar.is_symlink() or not sidecar.is_file():
         raise EditingError("Undo record is missing or is a symlink.")
@@ -474,13 +489,32 @@ def undo_edit(backup_path: Path | str, typed_confirmation: str, *, backups_dir: 
         raise EditingError("Undo record field types are invalid.")
     if Path(record["backup_path"]) != resolved_backup:
         raise EditingError("Undo record does not match the backup path.")
+    return {
+        "target_path": Path(record["target_path"]),
+        "old_sha256": record["old_sha256"],
+        "new_sha256": record["new_sha256"],
+        "mode": record["mode"],
+    }
+
+
+def preview_undo(backup_path: Path | str, *, backups_dir: Path | None = None) -> UndoPreview:
+    backups_root, resolved_backup = _resolve_backup_in_dir(backup_path, backups_dir=backups_dir)
+    record = _read_undo_record(resolved_backup, backups_root)
+    return UndoPreview(target_path=record["target_path"], backup_path=resolved_backup)
+
+
+def undo_edit(backup_path: Path | str, typed_confirmation: str, *, backups_dir: Path | None = None) -> UndoResult:
+    if typed_confirmation != "YES":
+        raise EditingError("Undo not approved: exact YES confirmation required.")
+    backups_root, resolved_backup = _resolve_backup_in_dir(backup_path, backups_dir=backups_dir)
+    record = _read_undo_record(resolved_backup, backups_root)
     backup_bytes = resolved_backup.read_bytes()
     if len(backup_bytes) > settings.MAX_FILE_BYTES:
         raise EditingError("Backup file exceeds the configured size limit.")
     if _sha256(backup_bytes) != record["old_sha256"]:
         raise EditingError("Backup hash does not match the recorded old hash.")
 
-    raw_target = Path(record["target_path"])
+    raw_target = record["target_path"]
     if not raw_target.is_absolute() or raw_target.is_symlink():
         raise EditingError("Undo target path is invalid or is a symlink.")
     try:

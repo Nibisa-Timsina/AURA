@@ -66,7 +66,7 @@ def main(ctx: typer.Context) -> None:
         if snapshot_dir is not None:
             shutil.rmtree(snapshot_dir, ignore_errors=True)
 
-    console.print(f"Report: {report_path}")
+    typer.echo(f"Report: {report_path}")
     console.print(f"Files read by model tools: {len(summary['files_read'])}")
     console.print(f"Tool calls: {summary['tool_calls']}")
     console.print(f"Cumulative tokens: {summary['cumulative_total_tokens']}")
@@ -99,7 +99,18 @@ def edit() -> None:
         except editing.EditingError:
             typer.echo("Edit cancelled. No files were changed.")
             raise typer.Exit(code=1)
-        result = editing.apply_edit(project_root, manifest, snapshot_dir, approved, settings.BACKUPS_DIR)
+        backups_before = editing.list_backups(backups_dir=settings.BACKUPS_DIR)
+        try:
+            result = editing.apply_edit(project_root, manifest, snapshot_dir, approved, settings.BACKUPS_DIR)
+        except OSError as exc:
+            new_backups = sorted(editing.list_backups(backups_dir=settings.BACKUPS_DIR) - backups_before)
+            typer.echo(f"Write failed: {exc}")
+            if new_backups:
+                for path in new_backups:
+                    typer.echo(f"Backup was made at: {path}")
+            else:
+                typer.echo("No backup was made.")
+            raise typer.Exit(code=1) from exc
         try:
             editing.record_undo(result, project_root / result.path, backups_dir=settings.BACKUPS_DIR)
         except (editing.EditingError, OSError) as exc:
@@ -142,13 +153,23 @@ def test() -> None:
 @app.command()
 def undo(backup_path: str = typer.Argument(..., help="Backup file path inside workspace/backups/")) -> None:
     console.print(Panel("AURA — Autonomous Unified Reasoning Assistant", subtitle="Step 2: undo approved edit"))
+    try:
+        preview = editing.preview_undo(backup_path, backups_dir=settings.BACKUPS_DIR)
+    except (editing.EditingError, OSError) as exc:
+        typer.echo(f"Undo refused: {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"Will restore: {preview.target_path}")
     confirmation = typer.prompt(f"Restore backup {backup_path}? Type YES", default="NO")
     if confirmation != "YES":
         typer.echo("Undo cancelled. No files were changed.")
         raise typer.Exit(code=1)
     try:
         restored = editing.undo_edit(backup_path, confirmation, backups_dir=settings.BACKUPS_DIR)
-    except (editing.EditingError, OSError) as exc:
+    except OSError as exc:
+        typer.echo(f"Write failed: {exc}")
+        typer.echo(f"Backup is still at: {preview.backup_path}")
+        raise typer.Exit(code=1) from exc
+    except editing.EditingError as exc:
         typer.echo(f"Undo refused: {exc}")
         raise typer.Exit(code=1) from exc
     typer.echo(f"Restored: {restored.target_path}")
