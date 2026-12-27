@@ -142,6 +142,7 @@ def build_sandbox_argv(
     unit_name: str,
     limits: SandboxLimits,
     testlib_dir: Path | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> list[str]:
     if not argv or not all(isinstance(arg, str) for arg in argv):
         raise SandboxError("Sandbox command must be a non-empty list of strings.")
@@ -155,6 +156,15 @@ def build_sandbox_argv(
         if not lib_dir.is_dir():
             raise SandboxError("Test library directory is not a directory.")
         extra = ["--setenv", "PYTHONPATH", "/aura-testlib", "--ro-bind", str(lib_dir), "/aura-testlib"]
+    if extra_env is not None:
+        if not isinstance(extra_env, dict):
+            raise SandboxError("Sandbox environment overrides must be a dict.")
+        for key, value in sorted(extra_env.items()):
+            if not isinstance(key, str) or not key or "=" in key or "\0" in key:
+                raise SandboxError(f"Invalid sandbox environment variable name: {key!r}")
+            if not isinstance(value, str) or "\0" in value:
+                raise SandboxError(f"Invalid sandbox environment variable value for: {key!r}")
+            extra.extend(["--setenv", key, value])
     return [
         "systemd-run", "--user", "--scope", "--quiet", f"--unit={unit_name}",
         "-p", "MemoryAccounting=yes",
@@ -200,12 +210,13 @@ def run_sandboxed(
     *,
     limits: SandboxLimits | None = None,
     testlib_dir: Path | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> SandboxResult:
     copy_dir = _require_provenance(temp_copy)
     _require_tools()
     limits = limits or SandboxLimits()
     unit_name = f"aura-sandbox-{uuid.uuid4().hex}.scope"
-    cmd = build_sandbox_argv(copy_dir, argv, unit_name, limits, testlib_dir)
+    cmd = build_sandbox_argv(copy_dir, argv, unit_name, limits, testlib_dir, extra_env)
     proc: subprocess.Popen[bytes] | None = None
     selector: selectors.DefaultSelector | None = None
     chunks: list[bytes] = []

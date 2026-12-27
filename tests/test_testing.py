@@ -39,6 +39,47 @@ def test_fixed_command_has_no_model_arguments():
     }
 
 
+def test_outside_pytest_plugins_cannot_load(tmp_path, monkeypatch):
+    project, files = setup_fixture(tmp_path, "def test_ok():\n    assert True\n")
+    real_create_testlib = testing.create_testlib
+
+    def create_with_fake_plugin(dest):
+        lib_dir = real_create_testlib(dest)
+        (lib_dir / "outside_probe.py").write_text(
+            "def pytest_configure(config):\n"
+            "    raise RuntimeError('OUTSIDE PLUGIN LOADED')\n",
+            encoding="utf-8",
+        )
+        dist = lib_dir / "outside_probe-0.1.dist-info"
+        dist.mkdir()
+        (dist / "METADATA").write_text(
+            "Metadata-Version: 2.1\nName: outside-probe\nVersion: 0.1\n",
+            encoding="utf-8",
+        )
+        (dist / "entry_points.txt").write_text(
+            "[pytest11]\noutside_probe = outside_probe\n",
+            encoding="utf-8",
+        )
+        return lib_dir
+
+    monkeypatch.setattr(testing, "create_testlib", create_with_fake_plugin)
+    seen_argv = []
+    real_build = sandbox.build_sandbox_argv
+
+    def recording_build(*args, **kwargs):
+        argv = real_build(*args, **kwargs)
+        seen_argv.append(argv)
+        return argv
+
+    monkeypatch.setattr(sandbox, "build_sandbox_argv", recording_build)
+    result = testing.run_pytest(project, files, "YES", limits=FAST_LIMITS)
+    assert seen_argv
+    argv = seen_argv[0]
+    assert any(argv[i:i + 3] == ["--setenv", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1"] for i in range(len(argv) - 2))
+    assert result.status == TestRunStatus.PASSED, result.output
+    assert "OUTSIDE PLUGIN LOADED" not in result.output
+
+
 def test_passed_failed_and_skipped_are_distinct(tmp_path):
     passing, files = setup_fixture(tmp_path, "def test_ok():\n    assert 1 + 1 == 2\n")
     ok = testing.run_pytest(passing, files, "YES", limits=FAST_LIMITS)
@@ -105,7 +146,7 @@ def test_fresh_copy_and_testlib_deleted_on_error_and_ctrl_c(tmp_path, monkeypatc
     project, files = setup_fixture(tmp_path, "def test_ok():\n    assert True\n")
     seen = {}
 
-    def fail_run(temp_copy, argv, *, limits=None, testlib_dir=None):
+    def fail_run(temp_copy, argv, *, limits=None, testlib_dir=None, extra_env=None):
         seen["project_copy"] = Path(temp_copy)
         seen["testlib_dir"] = Path(testlib_dir)
         raise error

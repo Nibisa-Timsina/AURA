@@ -208,6 +208,7 @@ def run_pytest(
             FIXED_COMMAND,
             limits=limits,
             testlib_dir=testlib_dir,
+            extra_env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
         )
         return _classify(result)
     except (sandbox.SandboxError, TestRunError) as exc:
