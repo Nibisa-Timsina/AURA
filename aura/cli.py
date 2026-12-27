@@ -2,22 +2,71 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+
 import typer
 from rich.console import Console
 from rich.panel import Panel
 
-import shutil
-
 from . import editing, settings, testing
 from .agent import AgentError, run_analysis, run_edit_proposal
 from .gateway import GatewayError
-from .tools import authorize_project_path, create_snapshot, format_candidate_list, scan_project
+from .tools import FileCandidate, ScanResult, authorize_project_path, create_snapshot, format_candidate_list, scan_project
 
 app = typer.Typer(help="AURA — a small, safety-first AI assistant", no_args_is_help=False)
 console = Console()
 
 
-def _confirm_project_and_scan(action_label: str):
+@dataclass(frozen=True)
+class ConfirmedProject:
+    project_root: Path
+    included_hashes: dict[str, str]
+    excluded_paths: tuple[str, ...]
+
+
+def _current_fingerprint(project_root: Path) -> tuple[dict[str, str], tuple[str, ...]]:
+    scan = scan_project(project_root)
+    return (
+        {item.relative_path: item.sha256 for item in scan.included},
+        tuple(sorted(item.relative_path for item in scan.excluded)),
+    )
+
+
+def _verify_confirmation(confirmed: ConfirmedProject, snapshot_dir: Path | None = None) -> None:
+    included_hashes, excluded_paths = _current_fingerprint(confirmed.project_root)
+    if included_hashes != confirmed.included_hashes or excluded_paths != confirmed.excluded_paths:
+        raise ValueError("Confirmed file list or file contents changed; re-confirmation required.")
+    if snapshot_dir is None:
+        return
+    snapshot_hashes = {
+        path.relative_to(snapshot_dir).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(snapshot_dir.rglob("*"))
+        if path.is_file() and path.name != "manifest.json"
+    }
+    if snapshot_hashes != confirmed.included_hashes:
+        raise ValueError("Snapshot files do not match the hashes captured at confirmation.")
+    manifest = json.loads((snapshot_dir / "manifest.json").read_text(encoding="utf-8"))
+    manifest_hashes = {rel: info["sha256"] for rel, info in manifest["files"].items()}
+    if manifest_hashes != confirmed.included_hashes:
+        raise ValueError("Snapshot manifest does not match the hashes captured at confirmation.")
+
+
+def _confirmed_scan(confirmed: ConfirmedProject) -> ScanResult:
+    return ScanResult(
+        confirmed.project_root,
+        [
+            FileCandidate(relative, 0, True, "eligible text file", digest)
+            for relative, digest in sorted(confirmed.included_hashes.items())
+        ],
+        [],
+    )
+
+
+def _confirm_project_and_scan(action_label: str) -> ConfirmedProject:
     path_text = typer.prompt("Project directory path")
     try:
         project_root, inside_approved_root = authorize_project_path(path_text)
@@ -43,7 +92,11 @@ def _confirm_project_and_scan(action_label: str):
         console.print("File list not confirmed. No project content was sent to the model.")
         raise typer.Exit(code=1)
 
-    return project_root, scan
+    return ConfirmedProject(
+        project_root,
+        {item.relative_path: item.sha256 for item in scan.included},
+        tuple(sorted(item.relative_path for item in scan.excluded)),
+    )
 
 
 @app.callback(invoke_without_command=True)
@@ -52,11 +105,13 @@ def main(ctx: typer.Context) -> None:
         return
     console.print(Panel("AURA — Autonomous Unified Reasoning Assistant", subtitle="Step 1: read-only Python project analysis"))
     task = typer.prompt("What would you like AURA to analyze?")
-    project_root, scan = _confirm_project_and_scan("read-only inspection")
+    confirmed = _confirm_project_and_scan("read-only inspection")
 
     snapshot_dir = None
     try:
-        task_id, snapshot_dir, manifest = create_snapshot(scan, [item.relative_path for item in scan.included])
+        _verify_confirmation(confirmed)
+        task_id, snapshot_dir, manifest = create_snapshot(_confirmed_scan(confirmed), list(confirmed.included_hashes))
+        _verify_confirmation(confirmed, snapshot_dir=snapshot_dir)
         report_path, summary = run_analysis(task, task_id, snapshot_dir, manifest)
     except (ValueError, AgentError, GatewayError) as exc:
         console.print(f"[red]Task stopped:[/red] {exc}")
@@ -84,12 +139,14 @@ def main(ctx: typer.Context) -> None:
 def edit() -> None:
     console.print(Panel("AURA — Autonomous Unified Reasoning Assistant", subtitle="Step 2: explicit edit-proposal mode"))
     task = typer.prompt("What edit would you like AURA to propose?")
-    project_root, scan = _confirm_project_and_scan("edit-proposal inspection")
+    confirmed = _confirm_project_and_scan("edit-proposal inspection")
 
     snapshot_dir = None
     try:
-        task_id, snapshot_dir, manifest = create_snapshot(scan, [item.relative_path for item in scan.included])
-        approval, summary = run_edit_proposal(task, task_id, project_root, snapshot_dir, manifest)
+        _verify_confirmation(confirmed)
+        task_id, snapshot_dir, manifest = create_snapshot(_confirmed_scan(confirmed), list(confirmed.included_hashes))
+        _verify_confirmation(confirmed, snapshot_dir=snapshot_dir)
+        approval, summary = run_edit_proposal(task, task_id, confirmed.project_root, snapshot_dir, manifest)
         typer.echo("--- Proposed diff ---")
         typer.echo(approval.diff_text, nl=not approval.diff_text.endswith("\n"))
         typer.echo("--- End diff ---")
@@ -99,9 +156,10 @@ def edit() -> None:
         except editing.EditingError:
             typer.echo("Edit cancelled. No files were changed.")
             raise typer.Exit(code=1)
+        _verify_confirmation(confirmed, snapshot_dir=snapshot_dir)
         backups_before = editing.list_backups(backups_dir=settings.BACKUPS_DIR)
         try:
-            result = editing.apply_edit(project_root, manifest, snapshot_dir, approved, settings.BACKUPS_DIR)
+            result = editing.apply_edit(confirmed.project_root, manifest, snapshot_dir, approved, settings.BACKUPS_DIR)
         except OSError as exc:
             new_backups = sorted(editing.list_backups(backups_dir=settings.BACKUPS_DIR) - backups_before)
             typer.echo(f"Write failed: {exc}")
@@ -112,7 +170,7 @@ def edit() -> None:
                 typer.echo("No backup was made.")
             raise typer.Exit(code=1) from exc
         try:
-            editing.record_undo(result, project_root / result.path, backups_dir=settings.BACKUPS_DIR)
+            editing.record_undo(result, confirmed.project_root / result.path, backups_dir=settings.BACKUPS_DIR)
         except (editing.EditingError, OSError) as exc:
             typer.echo(f"Warning: could not save undo record: {exc}")
         typer.echo(f"Applied edit to: {result.path}")
@@ -131,14 +189,24 @@ def edit() -> None:
 @app.command()
 def test() -> None:
     console.print(Panel("AURA — Autonomous Unified Reasoning Assistant", subtitle="Step 2: sandboxed pytest run"))
-    project_root, scan = _confirm_project_and_scan("sandboxed pytest inspection")
+    confirmed = _confirm_project_and_scan("sandboxed pytest inspection")
 
     confirmation = typer.prompt("Run fixed python3 -m pytest in sandbox on these confirmed files? Type YES", default="NO")
     if confirmation != "YES":
         typer.echo("Test run cancelled. pytest was not executed.")
         raise typer.Exit(code=1)
+    try:
+        _verify_confirmation(confirmed)
+    except ValueError as exc:
+        typer.echo(f"Test stopped: {exc}")
+        raise typer.Exit(code=1) from exc
 
-    result = testing.run_pytest(project_root, [item.relative_path for item in scan.included], confirmation)
+    result = testing.run_pytest(
+        confirmed.project_root,
+        list(confirmed.included_hashes),
+        confirmation,
+        expected_hashes=confirmed.included_hashes,
+    )
     typer.echo(f"Status: {result.status.value}")
     typer.echo(f"Counts: passed={result.passed} failed={result.failed} skipped={result.skipped} errors={result.errors}")
     typer.echo(f"Reason: {result.reason}")

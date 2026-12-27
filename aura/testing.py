@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 import tempfile
@@ -9,7 +10,7 @@ from dataclasses import dataclass
 from enum import Enum
 from importlib import metadata
 from pathlib import Path, PurePosixPath
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from packaging.requirements import Requirement
 
@@ -193,6 +194,7 @@ def run_pytest(
     typed_confirmation: str,
     *,
     limits: sandbox.SandboxLimits | None = None,
+    expected_hashes: Mapping[str, str] | None = None,
 ) -> TestRunResult:
     if typed_confirmation != "YES":
         raise TestRunError("Exact YES confirmation required before each pytest run.")
@@ -201,6 +203,15 @@ def run_pytest(
     testlib_dir = parent / "testlib"
     try:
         sandbox.copy_confirmed_files(project_root, confirmed_files, project_copy)
+        if expected_hashes is not None:
+            copied_hashes = {
+                path.relative_to(project_copy).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in sorted(project_copy.rglob("*"))
+                if path.is_file()
+            }
+            expected = {relative: expected_hashes[relative] for relative in confirmed_files}
+            if copied_hashes != expected:
+                raise TestRunError("Confirmed file hashes changed before sandbox copy; pytest was not run.")
         verify_testlib_metadata()
         create_testlib(testlib_dir)
         result = sandbox.run_sandboxed(

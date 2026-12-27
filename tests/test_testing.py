@@ -35,7 +35,7 @@ def test_metadata_matches_fixed_testlib_packages():
 def test_fixed_command_has_no_model_arguments():
     assert testing.FIXED_COMMAND == ("python3", "-m", "pytest")
     assert set(inspect.signature(testing.run_pytest).parameters) == {
-        "project_root", "confirmed_files", "typed_confirmation", "limits"
+        "project_root", "confirmed_files", "typed_confirmation", "limits", "expected_hashes"
     }
 
 

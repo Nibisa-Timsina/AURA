@@ -59,10 +59,10 @@ class ScriptedGateway:
         self.closed = True
 
 
-def setup_project(tmp_path: Path, monkeypatch, content: str = "items = [1]\nvalue = 1\n"):
+def setup_project(tmp_path: Path, monkeypatch, content: str = "items = [1]\nvalue = 1\n", filename: str = "app.py"):
     project = tmp_path / "project"
     project.mkdir()
-    target = project / "app.py"
+    target = project / filename
     target.write_text(content, encoding="utf-8")
     backups = tmp_path / "backups"
     backups.mkdir()
@@ -261,8 +261,9 @@ def test_test_cli_prints_distinct_statuses_and_exact_output(tmp_path, monkeypatc
     project, target, backups = setup_project(tmp_path, monkeypatch, "def test_ok(): assert True\n")
     raw_output = "items[i] [bold] :smile: \x1b[32mgreen\x1b[0m\n"
 
-    def fake_run_pytest(root, files, confirmation):
+    def fake_run_pytest(root, files, confirmation, *, expected_hashes=None):
         assert confirmation == "YES"
+        assert expected_hashes == {"app.py": scan_project(root).included[0].sha256}
         return testing.TestRunResult(
             status=status,
             exit_code=exit_code,
@@ -497,3 +498,215 @@ def test_edit_mode_enforces_step_time_and_token_limits(tmp_path, monkeypatch):
 def test_gitignore_includes_workspace_backups():
     gitignore = (Path(__file__).resolve().parent.parent / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert "workspace/backups/" in gitignore
+
+
+BASELINE_TEST = "def test_ok():\n    assert True\n"
+
+
+def _mutate_confirmation(project: Path, target: Path, mutation: str) -> None:
+    if mutation == "added":
+        (project / "new.py").write_text("ADDED = 1\n", encoding="utf-8")
+    elif mutation == "removed":
+        target.unlink()
+    elif mutation == "changed":
+        target.write_text("def test_ok():\n    assert 1 + 1 == 2\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("mutation", ["added", "removed", "changed", "unchanged"])
+@pytest.mark.parametrize("command", ["analyze", "edit", "test"])
+def test_reconfirmation_after_file_list_yes(tmp_path, monkeypatch, command, mutation):
+    project, target, backups = setup_project(tmp_path, monkeypatch, BASELINE_TEST, filename="test_app.py")
+    baseline = target.read_text(encoding="utf-8")
+    original_confirm = cli._confirm_project_and_scan
+
+    def confirm_then_mutate(label):
+        confirmed = original_confirm(label)
+        _mutate_confirmation(project, target, mutation)
+        return confirmed
+
+    monkeypatch.setattr(cli, "_confirm_project_and_scan", confirm_then_mutate)
+
+    def must_not_call(*args, **kwargs):
+        raise AssertionError("model or pytest must not run after confirmation mismatch")
+
+    report_body = (
+        "## Executive Summary\nAll good.\n\n"
+        "## Project Structure\nContains test_app.py.\n\n"
+        "## Technologies and Dependencies\nPython.\n\n"
+        "## Findings\nNo issues found.\n\n"
+        "## Recommendations\nNone.\n"
+    )
+    diff = make_diff(baseline, baseline + "VALUE = 2\n", "test_app.py")
+
+    if command == "analyze":
+        if mutation == "unchanged":
+            gateway = ScriptedGateway([
+                {"role": "assistant", "content": None, "tool_calls": [make_call("read_snapshot_files", {"paths": ["test_app.py"]})]},
+                {"role": "assistant", "content": report_body},
+            ])
+            orig_run = agent.run_analysis
+            monkeypatch.setattr(
+                cli,
+                "run_analysis",
+                lambda task, task_id, snapshot_dir, manifest: orig_run(task, task_id, snapshot_dir, manifest, gateway=gateway),
+            )
+        else:
+            monkeypatch.setattr(cli, "run_analysis", must_not_call)
+        result = CliRunner().invoke(cli.app, input=f"analyze\n{project}\nYES\n")
+    elif command == "edit":
+        if mutation == "unchanged":
+            gateway = ScriptedGateway([
+                {"role": "assistant", "content": None, "tool_calls": [make_call("propose_edit", {"path": "test_app.py", "unified_diff": diff})]},
+            ])
+            orig_edit = agent.run_edit_proposal
+            monkeypatch.setattr(
+                cli,
+                "run_edit_proposal",
+                lambda task, task_id, root, snap, manifest: orig_edit(task, task_id, root, snap, manifest, gateway=gateway),
+            )
+        else:
+            monkeypatch.setattr(cli, "run_edit_proposal", must_not_call)
+        result = CliRunner().invoke(cli.app, ["edit"], input=f"add value\n{project}\nYES\nYES\n")
+    else:
+        if mutation != "unchanged":
+            monkeypatch.setattr(cli.testing, "run_pytest", must_not_call)
+        result = CliRunner().invoke(cli.app, ["test"], input=f"{project}\nYES\nYES\n")
+
+    if mutation == "unchanged":
+        assert result.exit_code == 0, result.output
+        if command == "analyze":
+            assert "Report: " in result.output
+        elif command == "edit":
+            assert target.read_text(encoding="utf-8") == baseline + "VALUE = 2\n"
+            assert len(list(backups.glob("*.bak"))) == 1
+        else:
+            assert "Status: passed" in result.output
+    else:
+        assert result.exit_code == 1, result.output
+        assert "re-confirmation" in result.output
+        assert list(backups.glob("*.bak")) == []
+        if command == "analyze":
+            assert "Task stopped:" in result.output
+        elif command == "edit":
+            assert "Edit stopped:" in result.output
+        else:
+            assert "Test stopped:" in result.output
+
+
+@pytest.mark.parametrize("mutation", ["added", "removed", "changed", "unchanged"])
+def test_reconfirmation_after_diff_yes_before_write(tmp_path, monkeypatch, mutation):
+    project, target, backups = setup_project(tmp_path, monkeypatch, BASELINE_TEST, filename="test_app.py")
+    baseline = target.read_text(encoding="utf-8")
+    new_text = baseline + "VALUE = 2\n"
+    diff = make_diff(baseline, new_text, "test_app.py")
+    gateway = ScriptedGateway([
+        {"role": "assistant", "content": None, "tool_calls": [make_call("propose_edit", {"path": "test_app.py", "unified_diff": diff})]},
+    ])
+    orig_edit = agent.run_edit_proposal
+    monkeypatch.setattr(
+        cli,
+        "run_edit_proposal",
+        lambda task, task_id, root, snap, manifest: orig_edit(task, task_id, root, snap, manifest, gateway=gateway),
+    )
+    expected_target = {"value": baseline}
+
+    original_approve = editing.approve_edit
+
+    def approve_then_mutate(approval, reply):
+        approved = original_approve(approval, reply)
+        _mutate_confirmation(project, target, mutation)
+        expected_target["value"] = None if mutation == "removed" else target.read_text(encoding="utf-8")
+        return approved
+
+    monkeypatch.setattr(cli.editing, "approve_edit", approve_then_mutate)
+    if mutation != "unchanged":
+        def must_not_write(*args, **kwargs):
+            raise AssertionError("apply_edit must not run after confirmation mismatch")
+
+        monkeypatch.setattr(cli.editing, "apply_edit", must_not_write)
+
+    result = CliRunner().invoke(cli.app, ["edit"], input=f"add value\n{project}\nYES\nYES\n")
+    if mutation == "unchanged":
+        assert result.exit_code == 0, result.output
+        assert target.read_text(encoding="utf-8") == new_text
+        assert len(list(backups.glob("*.bak"))) == 1
+    else:
+        assert result.exit_code == 1, result.output
+        assert "re-confirmation" in result.output
+        assert "Edit stopped:" in result.output
+        if expected_target["value"] is None:
+            assert not target.exists()
+        else:
+            assert target.read_text(encoding="utf-8") == expected_target["value"]
+        assert list(backups.glob("*.bak")) == []
+
+
+@pytest.mark.parametrize("mutation", ["added", "removed", "changed", "unchanged"])
+def test_reconfirmation_after_test_yes_before_run(tmp_path, monkeypatch, mutation):
+    project, target, backups = setup_project(tmp_path, monkeypatch, BASELINE_TEST, filename="test_app.py")
+    original_verify = cli._verify_confirmation
+
+    def verify_then_mutate(confirmed, snapshot_dir=None):
+        _mutate_confirmation(project, target, mutation)
+        return original_verify(confirmed, snapshot_dir=snapshot_dir)
+
+    monkeypatch.setattr(cli, "_verify_confirmation", verify_then_mutate)
+    if mutation != "unchanged":
+        def must_not_run(*args, **kwargs):
+            raise AssertionError("pytest must not run after confirmation mismatch")
+
+        monkeypatch.setattr(cli.testing, "run_pytest", must_not_run)
+
+    result = CliRunner().invoke(cli.app, ["test"], input=f"{project}\nYES\nYES\n")
+    if mutation == "unchanged":
+        assert result.exit_code == 0, result.output
+        assert "Status: passed" in result.output
+    else:
+        assert result.exit_code == 1, result.output
+        assert "Test stopped:" in result.output
+        assert "re-confirmation" in result.output
+
+
+def test_snapshot_files_must_match_confirmed_hashes(tmp_path, monkeypatch):
+    project, target, backups = setup_project(tmp_path, monkeypatch, BASELINE_TEST, filename="test_app.py")
+    original_snapshot = cli.create_snapshot
+
+    def snapshot_then_tamper(scan, selected):
+        created = original_snapshot(scan, selected)
+        tampered = created[1] / "test_app.py"
+        tampered.chmod(0o644)
+        tampered.write_text("def test_ok():\n    assert False\n", encoding="utf-8")
+        tampered.chmod(0o444)
+        return created
+
+    monkeypatch.setattr(cli, "create_snapshot", snapshot_then_tamper)
+
+    def must_not_call(*args, **kwargs):
+        raise AssertionError("model must not run when snapshot hashes differ")
+
+    monkeypatch.setattr(cli, "run_analysis", must_not_call)
+    result = CliRunner().invoke(cli.app, input=f"analyze\n{project}\nYES\n")
+    assert result.exit_code == 1
+    assert "Snapshot files do not match" in result.output
+    assert target.read_text(encoding="utf-8") == BASELINE_TEST
+
+
+def test_sandbox_copy_must_match_confirmed_hashes(tmp_path, monkeypatch):
+    project, target, backups = setup_project(tmp_path, monkeypatch, BASELINE_TEST, filename="test_app.py")
+    original_copy = testing.sandbox.copy_confirmed_files
+
+    def copy_then_tamper(root, files, destination):
+        copied = original_copy(root, files, destination)
+        (Path(destination) / "test_app.py").write_text("def test_ok():\n    assert False\n", encoding="utf-8")
+        return copied
+
+    monkeypatch.setattr(testing.sandbox, "copy_confirmed_files", copy_then_tamper)
+
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("sandboxed pytest must not run when copied hashes differ")
+
+    monkeypatch.setattr(testing.sandbox, "run_sandboxed", must_not_run)
+    digest = scan_project(project).included[0].sha256
+    result = testing.run_pytest(project, ["test_app.py"], "YES", expected_hashes={"test_app.py": digest})
+    assert result.status == testing.TestRunStatus.COULD_NOT_RUN
+    assert "Confirmed file hashes changed" in result.output
