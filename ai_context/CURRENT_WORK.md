@@ -1,11 +1,11 @@
 # Current work and next steps (for AI assistants)
 
-Source of truth: `AURA_AI_READABLE_PROJECT_REPORT.md`. Step 1 is **complete** (30/30 criteria met, known limitations retained in section 12); Step 2 is **complete and accepted by the user** (sandbox, safe editing, sandboxed pytest, CLI `edit`/`test`/`undo`, renewed confirmation, live-Gemini trial and added-file-at-run-prompt check, 19/19 status rows met in section 13), with all known sandbox and Step 1 limitations retained. Step 3 is **not started**.
+Source of truth: `AURA_AI_READABLE_PROJECT_REPORT.md`. Step 1 is **complete** (30/30 criteria met, known limitations retained in section 12); Step 2 is **complete and accepted by the user** (sandbox, safe editing, sandboxed pytest, CLI `edit`/`test`/`undo`, renewed confirmation, live-Gemini trial and added-file-at-run-prompt check, 19/19 status rows met in section 13), with all known sandbox and Step 1 limitations retained. Step 3 part 1 (`aura/state.py` + tests) is **built and verified** (section 14; revised plan in section 3), but **not connected** to CLI, agent, or editing; 222 passed, no live API call.
 
 ## What we are doing
 Building AURA's first milestone: a small, read-only Python project-analysis CLI. The LLM proposes tool calls; Python owns directory authorization, secret screening, confirmed file lists, immutable snapshots, tool validation, resource limits, usage accounting, and independent structural/citation verification. Provider is Gemini via its OpenAI-compatible endpoint (`aura/gateway.py`, the only component that reads `GEMINI_API_KEY`).
 
-Current status: Step 2 accepted; known Step 1 and sandbox limitations retained in the report; no Step 3 until approved.
+Current status: Step 2 accepted; Step 3 part 1 built and verified but not wired up; known Step 1 and sandbox limitations retained in the report.
 
 ## What was just completed
 - Added 11 synthetic, secret-free fixtures under `tests/fixtures/` (no bug-revealing comments), including `shop_example/` (discount math, `count=0` slicing, removing while looping, `"is"` for strings) and `ssrf_stale_retry/` (user-controlled fetch target, stale retry error).
@@ -23,7 +23,7 @@ Current status: Step 2 accepted; known Step 1 and sandbox limitations retained i
 - Added tests in `tests/test_verification.py` and `tests/test_regressions.py`; `pytest`: **68 passed**, no live API call.
 
 ## What we are about to do
-1. Nothing until the user explicitly approves Step 3; Step 2 is complete and accepted, and Step 3 is not started.
+1. Nothing further on Step 3 (no CLI/agent/editing wiring) until the user explicitly approves part 2.
 2. Never read, print, or save `GEMINI_API_KEY`; no live API calls unless explicitly asked.
 
 ## Constraints to keep

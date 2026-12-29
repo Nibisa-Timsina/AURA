@@ -9,6 +9,9 @@ REPORTS_DIR = WORKSPACE_DIR / "reports"
 SNAPSHOTS_DIR = WORKSPACE_DIR / "snapshots"
 TASK_LOGS_DIR = WORKSPACE_DIR / "task_logs"
 BACKUPS_DIR = WORKSPACE_DIR / "backups"
+STATE_DIR = WORKSPACE_DIR / "state"
+STATE_DB_PATH = STATE_DIR / "aura.sqlite3"
+STATE_LOCK_PATH = STATE_DIR / "aura.lock"
 
 # Add trusted roots here. A request path outside these roots requires a
 # separate, explicit confirmation in the CLI for that exact directory.

@@ -296,18 +296,34 @@ These action-approval rules belong to Step 2. They do not replace Step 1's separ
 
 ### Step 3 — Persistent task state and safe resume
 
-**Status: POSTPONED — not implemented**
+**Status: IN PROGRESS — part 1 (`aura/state.py` + `tests/test_state.py`) built and verified; not connected to the CLI, agent, or editing**
 
-Use built-in `sqlite3` to persist task state and support safe resumption.
+Use built-in `sqlite3` (no new dependencies), stored in `workspace/state/` (`aura.sqlite3` and `aura.lock`), gitignored, directory `0700`, files `0600`, symlinks refused. Never store API keys, environment values, full file copies, message payloads, or full diffs; screen every saved and loaded text field with `aura.tools` secret rules, `editing.sanitize_display`, and length caps. Treat the database as untrusted input: fixed schema and `user_version`, exact columns, allowlisted enums, row/size caps, `quick_check`/`foreign_key_check`, counter-to-step integrity, relative/symlink-free paths, and parameterized SQL only.
 
-Planned tables:
+**Revisions to the original Step 3 plan:**
 
-- `tasks`
-- `steps`
-- `approvals`
-- `memories`
+| # | Revision | Enforcement |
+|---|---|---|
+| 1 | Check the write journal **before** the changed-files check; account for AURA's own write and leftover temp file | `resume_plan()` calls `inspect_journal()` first (so a broken journal is reported before a file-list mismatch), then compares the rescan against effective hashes where the journal target uses its own post-write hash, and filters `.aura-edit-*.tmp` / `.aura-undo-*.tmp` out of current excluded paths. Temp files are never applied or deleted. |
+| 2 | Separate edit and undo recovery rules | Edit journal: backup holds `base_sha256`; unapplied target is `base_sha256`, applied target is `new_sha256`, and applied without `.undo.json` reports `needs_undo_record=True`. Undo journal: backup holds `new_sha256` (restored content); applied without `.undo.json` fails closed (cannot recreate undo from an undo journal), unapplied requires the existing `.undo.json`. |
+| 3 | Treat journal paths as untrusted | Target must be in the saved confirmed hash list, relative, symlink-free, secret-name-free, a regular file inside the confirmed project root; backup must be an absolute symlink-free regular `.bak` inside `BACKUPS_DIR` (outside the project), size-capped, with the kind-specific backup hash. |
+| 4 | `fcntl.flock` instead of heartbeat leases, for `edit`, `test`, `undo`, and `resume` | Non-blocking `LOCK_EX` on `workspace/state/aura.lock` via `lock_scope()`; second process gets `StateLockBusy`; the OS releases the lock on crash, so no heartbeat or stale lease is needed. State reads/writes and resume require an active lock. |
+| 5 | Drop `memories` for now | Only `tasks`, `steps`, `approvals`, `write_journal`. |
+| 6 | Reserve token usage before each model request | `reserve_tokens()` commits the estimated cost and a pending step before the caller invokes the model; a crash before settlement cannot reset the budget. `settle_reservation()` reconciles to actual usage; `record_tool_call()` persists tool-call counts; `check_limits()` enforces both across resumes. |
+| 7 | Resume asks the model again only after the user's confirmation | `resume_plan()` revokes all stored approvals, never calls a model, test, or write, and returns `needs_fresh_confirmation=True` and `ask_model_again=True`. `confirm_resume()` requires exact `YES` after a verified plan. Each later write, test run, or undo still needs a fresh file-list confirmation and a fresh exact `YES`. |
 
-Define and test state transitions, recovery behavior, approval validity, and what happens after interruption before claiming safe resume is implemented.
+Revised table layout:
+
+| Table | Columns | Purpose / guard |
+|---|---|---|
+| `tasks` | `task_id`, `mode`, `task_label`, `project_root`, `status`, `included_hashes_json`, `excluded_paths_json`, `tool_calls_used`, `tokens_used`, `active_seconds`, `created_at`, `updated_at`, `schema_version` | Confirmation fingerprint + lifetime budget; hashes and paths only |
+| `steps` | `step_id`, `task_id`, `seq`, `kind`, `label`, `detail_json`, `tokens_delta`, `tool_call_delta`, `created_at`; `UNIQUE(task_id, seq)` | Contiguous audit of confirmations, reservations, tool calls, approvals, and journal transitions; counters must match step totals |
+| `approvals` | `approval_id`, `task_id`, `kind`, `action_hash`, `status` (`issued`/`consumed`/`revoked`), `created_at`, `consumed_at`; partial unique `issued` per `(task_id, kind)` | One-time action hashes; all revoked on resume |
+| `write_journal` | `journal_id`, `task_id`, `approval_id` UNIQUE, `kind`, `target_path`, `backup_path`, `base_sha256`, `new_sha256`, `mode`, `state`, `created_at`, `updated_at` | Forward-only state machine (`planned` → `backup_written` → `target_replaced` → `undo_recorded` → `resolved`) for idempotent crash recovery and undo preservation |
+
+Revised order of work:
+1. **Built (part 1):** `aura/state.py`, `aura/settings.py`, `.gitignore`, `tests/conftest.py`, `tests/test_state.py` — owner-only SQLite store, schema/DB validation, screening, flock locking, one-time approvals, token/tool-call reservation, journal inspection with separate edit/undo recovery, and mocked-model tests for every rule. Not wired into the CLI, agent, or editing.
+2. **Pending (part 2, requires approval):** connect `aura/cli.py`, `aura/agent.py`, and `aura/editing.py` to `aura/state.py` so real tasks persist state, reserve tokens before model requests, journal writes, and resume only after fresh confirmation.
 
 ### Step 4 — Remote access
 
@@ -771,3 +787,24 @@ Latest plain pytest suite for section 13: **193 passed** (`.venv/bin/python -m p
 - **False startup errors:** `_STARTUP_ERROR_MARKERS` are heuristic substrings checked when a sandbox run exits non-zero; harmless program output containing phrases such as `bwrap:` or `Failed to run` can be misclassified as a launch failure and fail closed.
 - **Cut-off secrets:** output capture stops at `output_limit_bytes` and screens only the retained prefix; a secret appearing after the cut-off or split across the boundary is not screened (the run is killed on cap).
 - **Temp copy cleanup:** `_CONFIRMED_COPIES` is in-memory only and lost on restart; `copy_confirmed_files()` removes its destination on screening failure, but `run_sandboxed()` does not delete a successful temp copy — later callers must remove it in `finally`.
+
+---
+
+## 14. Step 3 part 1 — saved state module (built, not wired up)
+
+`aura/state.py` implements the owner-only SQLite store and resume invariants; `aura/cli.py`, `aura/agent.py`, and `aura/editing.py` are unchanged. No live API call was made; every test uses `ScriptedGateway` (mocked model) and never performs real writes or pytest runs.
+
+| Rule | Status | Evidence / mocked-model test |
+|---|---|---|
+| Built-in sqlite3, in `workspace/`, gitignored, owner-only, no new dependencies | **met** | `aura/state.py:init_state`, `_private_state_dir`, `_private_file`; `settings.STATE_DIR`, `STATE_DB_PATH`, `STATE_LOCK_PATH`; `.gitignore` `workspace/state/`; `test_sqlite3_owner_only_workspace_gitignored_and_no_new_dependencies` (also checks world-readable/symlinked DB refusal) |
+| Never store API keys or full file copies; screen anything saved | **met** | `_screen_text`, `_validate_detail_json`, `_validate_included_hashes`; hashes and paths only; `test_no_api_keys_or_full_file_copies_and_saved_text_is_screened` (scripted model output with fake key, secret, and file content; raw DB checked) |
+| Journal checked before changed-files check; account for AURA's own write and leftover temp file | **met** | `aura/state.py:resume_plan` calls `inspect_journal` before comparing effective hashes, filters `.aura-edit-*`/`.aura-undo-*.tmp`; `test_journal_checked_before_changed_files_and_own_write_temp_accounted` |
+| Separate edit and undo recovery rules | **met** | `aura/state.py:inspect_journal` (edit backup = `base_sha256`, undo backup = `new_sha256`; edit applied without sidecar → `needs_undo_record=True`; undo applied without sidecar → fail closed); `test_edit_and_undo_have_separate_recovery_rules` |
+| Journal target and backup paths untrusted | **met** | `aura/state.py:inspect_journal` validates confirmed project-relative target, symlinks, secret names, and `BACKUPS_DIR`-scoped `.bak` with kind-specific hash; `test_journal_paths_and_hashes_are_untrusted` (8 mutations) |
+| `fcntl.flock` for `edit`, `test`, `undo`, `resume` | **met** | `aura/state.py:lock_scope` (`LOCK_EX | LOCK_NB`, no heartbeat); `test_flock_blocks_second_process_for_all_scopes` (separate process holding each scope; lock released after kill) |
+| `memories` and heartbeat leases dropped | **met** | Schema has only `tasks`, `steps`, `approvals`, `write_journal`; `test_memories_and_leases_tables_are_dropped` |
+| Reserve token usage before each model request; limits persist across resumes | **met** | `aura/state.py:reserve_tokens`, `settle_reservation`, `record_tool_call`, `check_limits`; `test_token_reservation_precedes_model_request_and_survives_crash_and_resume` (crash before settlement keeps reserved tokens; tool-call limit survives resume) |
+| Database treated as untrusted input | **met** | `aura/state.py:validate_db` checks version, quick_check, foreign keys, exact tables/columns, row/string caps, hashes, paths, step contiguity, and counter totals; `test_untrusted_database_is_refused` (9 tamper cases) |
+| Approvals never reused; resume asks the model again only after user confirmation | **met** | `aura/state.py:issue_approval`, `consume_approval`, `revoke_approvals`, `resume_plan`, `confirm_resume` (exact `YES` after verified plan; no automatic test or write replay); `test_approvals_are_one_time_and_resume_revokes_them` |
+
+Latest plain pytest suite for section 14: **222 passed** (`.venv/bin/python -m pytest`; 29 new tests in `tests/test_state.py`). No live API call by this assistant; no commit.
