@@ -624,3 +624,160 @@ def undo(backup_path: str = typer.Argument(..., help="Backup file path inside wo
 
 if __name__ == "__main__":
     app()
+
+@app.command()
+def resume(task_id: str = typer.Argument(..., help="Task ID to resume")) -> None:
+    try:
+        state.init_state()
+    except (state.StateError, sqlite3.Error) as exc:
+        typer.echo(f"State error: {exc}")
+        raise typer.Exit(code=1) from exc
+    try:
+        lock = state.lock_scope("resume")
+        lock.__enter__()
+    except (state.StateError, sqlite3.Error) as exc:
+        typer.echo(f"State error: {exc}")
+        raise typer.Exit(code=1) from exc
+    try:
+        try:
+            task = state.get_task(task_id)
+        except state.StateError as exc:
+            typer.echo(f"Resume refused: {exc}")
+            raise typer.Exit(code=1) from exc
+        if task.mode != "edit" or task.status == "completed":
+            typer.echo("Resume refused: only interrupted edit tasks can be resumed.")
+            raise typer.Exit(code=1)
+
+        console.print(Panel("AURA — Autonomous Unified Reasoning Assistant", subtitle="Step 3: resume interrupted edit"))
+        confirmed = _confirm_project_and_scan("resume edit inspection")
+        if confirmed.project_root.resolve(strict=True) != Path(task.project_root).resolve(strict=True):
+            typer.echo("Resume refused: confirmed project does not match the task project.")
+            raise typer.Exit(code=1)
+        try:
+            plan = state.resume_plan(task_id, confirmed=_state_confirmed(confirmed.project_root), backups_dir=settings.BACKUPS_DIR)
+        except (state.StateError, sqlite3.Error) as exc:
+            typer.echo(f"State error: {exc}")
+            raise typer.Exit(code=1) from exc
+
+        confirmation = typer.prompt("Resume this interrupted edit task? Type YES", default="NO")
+        if confirmation != "YES":
+            typer.echo("Resume cancelled. No files were changed.")
+            raise typer.Exit(code=1)
+        try:
+            state.confirm_resume(task_id, confirmation)
+        except (state.StateError, sqlite3.Error) as exc:
+            typer.echo(f"State error: {exc}")
+            raise typer.Exit(code=1) from exc
+
+        if plan.journal is not None and plan.journal.applied:
+            try:
+                state.recover_journal(task_id, confirmed=_state_confirmed(confirmed.project_root), backups_dir=settings.BACKUPS_DIR)
+            except (state.StateError, OSError, sqlite3.Error) as exc:
+                _mark_failed_or_paused(task_id, pause=True)
+                typer.echo(f"Resume failed: could not finish applied journal: {exc}")
+                typer.echo(f"Backup: {plan.journal.backup_path}")
+                raise typer.Exit(code=1) from exc
+            typer.echo("Applied write was already present. Journal recovered; no model call was made.")
+            typer.echo(f"Backup: {plan.journal.backup_path}")
+            return
+
+        task_text = typer.prompt("Retype the edit request for this resumed task")
+        snapshot_dir = None
+        try:
+            _verify_confirmation(confirmed)
+            snap_id, snapshot_dir, manifest = create_snapshot(_confirmed_scan(confirmed), list(confirmed.included_hashes))
+            _verify_confirmation(confirmed, snapshot_dir=snapshot_dir)
+            approval, summary = run_edit_proposal(task_text, task_id, confirmed.project_root, snapshot_dir, manifest)
+            typer.echo("--- Proposed diff ---")
+            typer.echo(approval.diff_text, nl=not approval.diff_text.endswith("\n"))
+            typer.echo("--- End diff ---")
+            confirmation = typer.prompt("Apply this exact diff to the project? Type YES", default="NO")
+            try:
+                approved = editing.approve_edit(approval, confirmation)
+            except editing.EditingError:
+                state.set_task_status(task_id, "paused")
+                typer.echo("Edit cancelled. No files were changed.")
+                raise typer.Exit(code=1)
+            _verify_confirmation(confirmed, snapshot_dir=snapshot_dir)
+            backups_before = editing.list_backups(backups_dir=settings.BACKUPS_DIR)
+            try:
+                result = _journaled_edit(
+                    task_id, approved, _state_confirmed(confirmed.project_root), manifest, snapshot_dir,
+                )
+            except OSError as exc:
+                journal = _settle_journal_after_failure(
+                    task_id,
+                    _state_confirmed(confirmed.project_root),
+                    path=approved.path,
+                    base_sha256=approved.base_sha256,
+                )
+                if journal is not None:
+                    if journal.applied:
+                        typer.echo(f"Write failed after the file WAS changed: {exc}")
+                    else:
+                        typer.echo(f"Write failed: {exc}")
+                        typer.echo("Task paused for journal recovery.")
+                    typer.echo(f"Backup: {journal.backup_path}")
+                    raise typer.Exit(code=1) from exc
+                new_backups = sorted(editing.list_backups(backups_dir=settings.BACKUPS_DIR) - backups_before)
+                typer.echo(f"Write failed: {exc}")
+                if new_backups:
+                    for path in new_backups:
+                        typer.echo(f"Backup was made at: {path}")
+                else:
+                    typer.echo("No backup was made.")
+                raise typer.Exit(code=1) from exc
+            try:
+                state.set_task_status(task_id, "completed")
+            except state.StateError as exc:
+                current = _file_sha256(confirmed.project_root / approved.path)
+                if current is not None and current != approved.base_sha256:
+                    backup = sorted(editing.list_backups(backups_dir=settings.BACKUPS_DIR) - backups_before)
+                    typer.echo(f"Edit stopped after the file WAS changed: {exc}")
+                    if backup:
+                        typer.echo(f"Backup: {backup[-1]}")
+                else:
+                    typer.echo(f"Edit stopped: {exc}")
+                raise typer.Exit(code=1) from exc
+            typer.echo(f"Applied edit to: {result.path}")
+            typer.echo(f"Backup: {result.backup_path}")
+            console.print(f"Files read by model tools: {len(summary['files_read'])}")
+            console.print(f"Tool calls: {summary['tool_calls']}")
+            console.print(f"Cumulative tokens: {summary['cumulative_total_tokens']}")
+        except KeyboardInterrupt as exc:
+            approved = locals().get("approved")
+            if approved is not None:
+                current = _file_sha256(confirmed.project_root / approved.path)
+                if current is not None and current != approved.base_sha256:
+                    journal = _settle_journal_after_failure(task_id, _state_confirmed(confirmed.project_root), path=approved.path, base_sha256=approved.base_sha256)
+                    backup = journal.backup_path if journal is not None and journal.backup_path.name != "(unknown-backup)" else (sorted(editing.list_backups(backups_dir=settings.BACKUPS_DIR) - (locals().get("backups_before") or set())) or [None])[-1]
+                    typer.echo("Interrupted after the file WAS changed.")
+                    if backup is not None:
+                        typer.echo(f"Backup: {backup}")
+                    raise typer.Exit(code=1) from exc
+            _mark_failed_or_paused(task_id, pause=True)
+            typer.echo("Resume interrupted. No files were changed.")
+            raise typer.Exit(code=1) from exc
+        except (ValueError, AgentError, GatewayError, editing.EditingError, state.StateError, sqlite3.Error) as exc:
+            approved_path = locals().get("approved").path if "approved" in locals() else None
+            approved_base = locals().get("approved").base_sha256 if "approved" in locals() else None
+            journal = _settle_journal_after_failure(task_id, _state_confirmed(confirmed.project_root), path=approved_path, base_sha256=approved_base)
+            if journal is not None and journal.applied:
+                typer.echo(f"Edit stopped after the file WAS changed: {exc}")
+                typer.echo(f"Backup: {journal.backup_path}")
+            elif journal is not None:
+                typer.echo(f"Edit stopped: {exc}")
+                typer.echo("Task paused for journal recovery.")
+                typer.echo(f"Backup: {journal.backup_path}")
+            else:
+                label = "State error" if isinstance(exc, (state.StateError, sqlite3.Error)) else "Edit stopped"
+                typer.echo(f"{label}: {exc}")
+            raise typer.Exit(code=1) from exc
+        finally:
+            if snapshot_dir is not None:
+                shutil.rmtree(snapshot_dir, ignore_errors=True)
+    except (state.StateError, sqlite3.Error) as exc:
+        typer.echo(f"State error: {exc}")
+        raise typer.Exit(code=1) from exc
+    finally:
+        lock.__exit__(None, None, None)

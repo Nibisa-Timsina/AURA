@@ -717,3 +717,115 @@ def test_edit_saves_model_usage_totals_to_state(tmp_path, monkeypatch):
     row = state.get_task(task_id)
     assert row.tokens_used == 8039
     assert row.tool_calls_used == 7
+
+
+def test_resume_anything_but_yes_makes_no_model_call_and_no_write(tmp_path, monkeypatch):
+    project, target, backups = setup(tmp_path, monkeypatch, "value = 1\n")
+    patch_gateway(monkeypatch, "value = 1\n", "value = 2\n")
+    orig_apply = editing.apply_edit
+    def fail_after_replace(*args, **kwargs):
+        orig = kwargs["on_journal"]
+        def on_journal(stage):
+            orig(stage)
+            if stage == "target_replaced":
+                raise OSError("crash after replace")
+        kwargs["on_journal"] = on_journal
+        return orig_apply(*args, **kwargs)
+    monkeypatch.setattr(editing, "apply_edit", fail_after_replace)
+    crashed = CliRunner().invoke(cli.app, ["edit"], input=f"bump\n{project}\nYES\nYES\n")
+    assert crashed.exit_code == 1
+    task_id = last_task_id(crashed)
+
+    calls = []
+    monkeypatch.setattr(cli, "run_edit_proposal", lambda *a, **k: calls.append(1))
+    result = CliRunner().invoke(cli.app, ["resume", task_id], input=f"{project}\nYES\nNO\n")
+    assert result.exit_code == 1
+    assert "cancelled" in result.output.lower()
+    assert calls == []
+    assert target.read_text(encoding="utf-8") == "value = 2\n"
+
+
+def test_resume_not_applied_calls_model_and_increases_totals(tmp_path, monkeypatch):
+    project, target, backups = setup(tmp_path, monkeypatch, "value = 1\n")
+    usage_totals = [1000, 2039]
+    messages = [
+        {"role": "assistant", "content": None, "tool_calls": [make_call("read_snapshot_files", {"paths": ["app.py"]}, "c1")]},
+        {"role": "assistant", "content": None, "tool_calls": [make_call("propose_edit", {"path": "app.py", "unified_diff": make_diff("value = 1\n", "value = 2\n")}, "c2")]},
+    ]
+    class G:
+        i = 0
+        def complete(self, messages, tools, max_output_tokens):
+            m = messages_list[self.i]; t = usage_totals[self.i]; self.i += 1
+            return GatewayResult(message=m, usage={"prompt_tokens": t-1, "completion_tokens": 1, "total_tokens": t}, model="mock")
+        def close(self): pass
+    messages_list = messages
+    monkeypatch.setattr(cli, "run_edit_proposal", lambda task, tid, root, snap, manifest: agent.run_edit_proposal(task, tid, root, snap, manifest, gateway=G()))
+
+    orig_apply = editing.apply_edit
+    def fail_before_replace(*args, **kwargs):
+        orig = kwargs["on_journal"]
+        def on_journal(stage):
+            orig(stage)
+            if stage == "backup_written":
+                raise OSError("crash before replace")
+        kwargs["on_journal"] = on_journal
+        return orig_apply(*args, **kwargs)
+    monkeypatch.setattr(editing, "apply_edit", fail_before_replace)
+    crashed = CliRunner().invoke(cli.app, ["edit"], input=f"bump\n{project}\nYES\nYES\n")
+    assert crashed.exit_code == 1
+    monkeypatch.setattr(editing, "apply_edit", orig_apply)
+    task_id = last_task_id(crashed)
+    before = state.get_task(task_id)
+    assert before.tokens_used == 3039
+    assert before.tool_calls_used == 2
+    assert target.read_text(encoding="utf-8") == "value = 1\n"
+
+    usage_totals2 = [500, 500]
+    messages2 = [
+        {"role": "assistant", "content": None, "tool_calls": [make_call("read_snapshot_files", {"paths": ["app.py"]}, "r1")]},
+        {"role": "assistant", "content": None, "tool_calls": [make_call("propose_edit", {"path": "app.py", "unified_diff": make_diff("value = 1\n", "value = 2\n")}, "r2")]},
+    ]
+    class G2:
+        i = 0
+        def complete(self, messages, tools, max_output_tokens):
+            m = messages_list2[self.i]; t = usage_totals2[self.i]; self.i += 1
+            return GatewayResult(message=m, usage={"prompt_tokens": t-1, "completion_tokens": 1, "total_tokens": t}, model="mock")
+        def close(self): pass
+    messages_list2 = messages2
+    monkeypatch.setattr(cli, "run_edit_proposal", lambda task, tid, root, snap, manifest: agent.run_edit_proposal(task, tid, root, snap, manifest, gateway=G2()))
+
+    resumed = CliRunner().invoke(cli.app, ["resume", task_id], input=f"{project}\nYES\nYES\nbump again\nYES\n")
+    assert resumed.exit_code == 0, resumed.output
+    after = state.get_task(task_id)
+    assert after.tokens_used == 4039
+    assert after.tool_calls_used == 4
+    assert target.read_text(encoding="utf-8") == "value = 2\n"
+
+
+def test_resume_already_applied_write_finishes_journal_no_model_no_second_write(tmp_path, monkeypatch):
+    project, target, backups = setup(tmp_path, monkeypatch, "value = 1\n")
+    patch_gateway(monkeypatch, "value = 1\n", "value = 2\n")
+    orig_apply = editing.apply_edit
+    def fail_after_replace(*args, **kwargs):
+        orig = kwargs["on_journal"]
+        def on_journal(stage):
+            orig(stage)
+            if stage == "target_replaced":
+                raise OSError("crash after replace")
+        kwargs["on_journal"] = on_journal
+        return orig_apply(*args, **kwargs)
+    monkeypatch.setattr(editing, "apply_edit", fail_after_replace)
+    crashed = CliRunner().invoke(cli.app, ["edit"], input=f"bump\n{project}\nYES\nYES\n")
+    assert crashed.exit_code == 1
+    task_id = last_task_id(crashed)
+    before = target.read_bytes()
+
+    calls = []
+    monkeypatch.setattr(cli, "run_edit_proposal", lambda *a, **k: calls.append(1))
+    resumed = CliRunner().invoke(cli.app, ["resume", task_id], input=f"{project}\nYES\nYES\n")
+    assert resumed.exit_code == 0, resumed.output
+    assert "no model call" in resumed.output.lower()
+    assert calls == []
+    assert target.read_bytes() == before
+    with state.lock_scope("resume"):
+        assert state.inspect_journal(task_id, confirmed=confirmed(project), backups_dir=backups) is None

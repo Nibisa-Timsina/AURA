@@ -817,3 +817,10 @@ Verified: automated CLI test in tests/test_cli_step3.py; live check
 full test suite 261 passed.
 Not done: resume command in the CLI. Step 3 is incomplete.
 This section replaces older "not wired up" notes for `aura edit` usage tracking.
+
+## 16. CLI resume (2026-12-30)
+
+Added `aura resume <task_id>` for interrupted edit tasks.
+Verified with mocked-model tests; full suite 264 passed.
+Not live-checked. No resume for test or undo tasks.
+This section replaces the "resume command not done" note in section 15.
