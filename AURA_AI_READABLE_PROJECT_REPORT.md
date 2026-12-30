@@ -840,3 +840,11 @@ Expected findings in completed runs: 28/31.
 Missed: count=0 slicing (found 1/3), SSRF (found 1/2).
 Low-value wrong-type findings still appear (eval-06).
 This replaces the "no fresh live evaluation" limitation.
+
+## 19. Sandbox disk limits (2026-12-30)
+
+Project copy: 64 MB / 2,000 entries, checked while running and after.
+Single file: 16 MB (prlimit). Sandbox /tmp: 64 MB.
+Tests: tests/test_sandbox_disk.py.
+Limitation: not a strict quota; fast writes can overshoot between checks.
+This replaces the older "No disk quota" limitation.

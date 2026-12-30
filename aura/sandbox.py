@@ -26,6 +26,9 @@ class SandboxLimits:
     memory_bytes: int = 128 * 1024 * 1024
     max_tasks: int = 16
     output_limit_bytes: int = 64 * 1024
+    disk_bytes: int = 64 * 1024 * 1024
+    max_entries: int = 2000
+    file_size_bytes: int = 16 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -36,6 +39,7 @@ class SandboxResult:
     output_capped: bool
     redacted: bool
     unit_name: str
+    disk_capped: bool = False
 
 
 _CONFIRMED_COPIES: set[Path] = set()
@@ -127,7 +131,7 @@ def _require_provenance(temp_copy: Path) -> Path:
 
 
 def _require_tools() -> None:
-    for name in ("systemd-run", "systemctl", "bwrap"):
+    for name in ("systemd-run", "systemctl", "bwrap", "prlimit"):
         if shutil.which(name) is None:
             raise SandboxError(f"Required sandbox tool missing: {name}")
 
@@ -171,7 +175,7 @@ def build_sandbox_argv(
         "-p", f"MemoryMax={limits.memory_bytes}",
         "-p", "MemorySwapMax=0",
         "-p", f"TasksMax={limits.max_tasks}",
-        "--", "bwrap",
+        "--", "prlimit", f"--fsize={limits.file_size_bytes}", "--", "bwrap",
         "--clearenv", "--unshare-user", "--unshare-pid", "--unshare-ipc",
         "--unshare-net", "--new-session", "--die-with-parent",
         "--ro-bind", "/usr", "/usr",
@@ -180,7 +184,7 @@ def build_sandbox_argv(
         "--ro-bind", "/bin", "/bin",
         "--dev", "/dev",
         "--proc", "/proc",
-        "--tmpfs", "/tmp",
+        "--size", str(limits.disk_bytes), "--tmpfs", "/tmp",
         *extra,
         "--bind", str(copy_dir), str(copy_dir),
         "--chdir", str(copy_dir),
@@ -204,6 +208,31 @@ def _kill_scope(unit_name: str, proc: subprocess.Popen[bytes] | None) -> None:
         proc.wait()
 
 
+def _over_disk_limit(root: Path, limits: SandboxLimits) -> bool:
+    total = entries = 0
+    pending = [str(root)]
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as found:
+                for entry in found:
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                        is_dir = entry.is_dir(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    entries += 1
+                    total += info.st_blocks * 512
+                    if total > limits.disk_bytes or entries > limits.max_entries:
+                        return True
+                    if is_dir:
+                        pending.append(entry.path)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True  # cannot inspect: fail closed
+    return False
+
+
 def run_sandboxed(
     temp_copy: Path,
     argv: Sequence[str],
@@ -223,6 +252,7 @@ def run_sandboxed(
     total = 0
     capped = False
     timed_out = False
+    disk_capped = False
     try:
         try:
             proc = subprocess.Popen(
@@ -244,6 +274,9 @@ def run_sandboxed(
             if remaining <= 0:
                 timed_out = True
                 break
+            if _over_disk_limit(copy_dir, limits):
+                disk_capped = True
+                break
             for key, _ in selector.select(timeout=min(0.2, remaining)):
                 data = key.fileobj.read1(4096)
                 if not data:
@@ -264,23 +297,29 @@ def run_sandboxed(
                 break
             if proc.poll() is not None and not selector.get_map():
                 break
-        if timed_out or capped:
+        if timed_out or capped or disk_capped:
             _kill_scope(unit_name, proc)
         else:
             proc.wait()
 
+        disk_capped = disk_capped or _over_disk_limit(copy_dir, limits)
         raw = b"".join(chunks).decode("utf-8", errors="replace")
         output, redacted = screen_sandbox_output(raw)
         exit_code = proc.returncode if proc.returncode is not None else -1
+        if disk_capped and exit_code == 0:
+            exit_code = -9
         if exit_code != 0 and not redacted and any(marker in output for marker in _STARTUP_ERROR_MARKERS):
             raise SandboxError(f"Sandbox failed to start: {output.strip()[:300]}")
         if timed_out or capped:
             output += f"\n[AURA SANDBOX STOPPED: timeout={timed_out} output_cap={capped}]"
+        if disk_capped:
+            output += "\n[AURA SANDBOX STOPPED: disk limit]"
         return SandboxResult(
             exit_code=exit_code,
             output=output,
             timed_out=timed_out,
-            output_capped=capped,
+            output_capped=capped or disk_capped,
+            disk_capped=disk_capped,
             redacted=redacted,
             unit_name=unit_name,
         )
