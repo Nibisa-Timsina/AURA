@@ -824,3 +824,11 @@ Added `aura resume <task_id>` for interrupted edit tasks.
 Verified with mocked-model tests; full suite 264 passed.
 Not live-checked. No resume for test or undo tasks.
 This section replaces the "resume command not done" note in section 15.
+
+## 17. Live resume check (2026-12-30)
+
+Interrupted `aura edit` with Ctrl+C at the diff prompt, then ran
+`aura resume`. It asked for fresh confirmation; the task completed.
+Saved totals went from 5 to 10 tool calls and 4759 to 9733 tokens.
+Not checked live: interruption during or after a file write.
+This replaces the "Not live-checked" note in section 16.
