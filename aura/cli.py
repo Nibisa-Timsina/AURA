@@ -15,7 +15,7 @@ import typer
 from rich.console import Console
 from rich.panel import Panel
 
-from . import editing, settings, state, testing
+from . import editing, planning, settings, state, testing
 from .agent import AgentError, run_analysis, run_edit_proposal
 from .gateway import GatewayError
 from .tools import FileCandidate, ScanResult, authorize_project_path, create_snapshot, format_candidate_list, scan_project
@@ -621,10 +621,6 @@ def undo(backup_path: str = typer.Argument(..., help="Backup file path inside wo
     finally:
         lock.__exit__(None, None, None)
 
-
-if __name__ == "__main__":
-    app()
-
 @app.command()
 def resume(task_id: str = typer.Argument(..., help="Task ID to resume")) -> None:
     try:
@@ -781,3 +777,32 @@ def resume(task_id: str = typer.Argument(..., help="Task ID to resume")) -> None
         raise typer.Exit(code=1) from exc
     finally:
         lock.__exit__(None, None, None)
+
+
+@app.command()
+def plan(idea: str = typer.Argument(..., help="Idea to plan (no project files are read)")) -> None:
+    console.print(Panel("AURA — idea planning", subtitle="Unverified AI advice; no project files, no tools"))
+    try:
+        cleaned = planning.screen_idea(idea)
+    except planning.PlanningError as exc:
+        typer.echo(f"Plan refused: {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo("This will be sent to the model:")
+    typer.echo("--- idea ---")
+    typer.echo(planning.preview_payload(cleaned))
+    typer.echo("--- end idea ---")
+    confirmation = typer.prompt("Send this idea to the model? Type YES", default="NO")
+    if confirmation != "YES":
+        typer.echo("Plan cancelled. No model call was made.")
+        raise typer.Exit(code=1)
+    try:
+        path, usage = planning.generate_plan(cleaned)
+    except (planning.PlanningError, GatewayError) as exc:
+        typer.echo(f"Plan stopped: {exc}")
+        raise typer.Exit(code=1) from exc
+    typer.echo(f"Plan saved to: {path}")
+    typer.echo(f"Tokens: {usage.get('total_tokens', 0)}")
+
+
+if __name__ == "__main__":
+    app()

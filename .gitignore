@@ -42,6 +42,7 @@ workspace/state/
 workspace/backups/
 workspace/reports/*
 !workspace/reports/.gitkeep
+workspace/plans/
 
 # Experiments
 trials/
