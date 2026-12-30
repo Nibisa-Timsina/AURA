@@ -832,3 +832,11 @@ Interrupted `aura edit` with Ctrl+C at the diff prompt, then ran
 Saved totals went from 5 to 10 tool calls and 4759 to 9733 tokens.
 Not checked live: interruption during or after a file write.
 This replaces the "Not live-checked" note in section 16.
+
+## 18. Live evaluation (2026-12-30)
+
+33 runs: 32 completed and verified, 1 untested (HTTP 503, eval-11).
+Expected findings in completed runs: 28/31.
+Missed: count=0 slicing (found 1/3), SSRF (found 1/2).
+Low-value wrong-type findings still appear (eval-06).
+This replaces the "no fresh live evaluation" limitation.
