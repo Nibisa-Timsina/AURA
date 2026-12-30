@@ -1,17 +1,51 @@
+# Python cache
 __pycache__/
 *.py[cod]
-.pytest_cache/
+*.egg-info/
+
+# Virtual environments
 .venv/
 venv/
+env/
+
+# Testing and build
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 dist/
 build/
-*.egg-info/
-workspace/snapshots/
-workspace/task_logs/
+
+# Environment variables and secrets
 .env
 .env.*
-workspace/reports/
-workspace/backups/
-workspace/state/
+!.env.example
 
+# Private keys
+*.pem
+*.key
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# IDE and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# AURA runtime data
+workspace/snapshots/
+workspace/task_logs/
+workspace/state/
+workspace/backups/
+workspace/reports/*
+!workspace/reports/.gitkeep
+
+# Experiments
 trials/
+
+# Local tool state / stray screenshots
+/.freebuff/
+/Pasted image*.png
