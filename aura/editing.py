@@ -191,21 +191,20 @@ def _apply_unified_diff(original_text: str, diff_text: str) -> str:
         match = re.match(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", header)
         if match is None:
             raise EditingError("Malformed diff hunk header.")
-        old_start = int(match.group(1))
-        old_count = int(match.group(2) or 1)
-        new_count = int(match.group(4) or 1)
-        old_cursor = old_start if old_count == 0 else old_start - 1
-        if old_cursor < old_index or old_cursor + old_count > len(original_lines):
-            raise EditingError("Diff hunk does not fit the current file.")
-        result.extend(original_lines[old_index:old_cursor])
-        old_index = old_cursor
-        consumed_old = 0
-        consumed_new = 0
+        # The @@ counts (and start) are advisory only: counts are recomputed
+        # from the hunk body below, and the hunk is located by exact,
+        # unique matching of its context/removed lines.
+        header_old_start = int(match.group(1))
+        header_old_count = int(match.group(2) or 1)
         pos += 1
         hunk_lines: list[str] = []
         while pos < len(diff_lines) and not diff_lines[pos].startswith("@@ "):
             hunk_lines.append(diff_lines[pos])
             pos += 1
+
+        old_sequence: list[str] = []
+        new_sequence: list[str] = []
+        hunk_changed = 0
         for idx, line in enumerate(hunk_lines):
             if line.startswith("\\"):
                 continue
@@ -214,26 +213,39 @@ def _apply_unified_diff(original_text: str, diff_text: str) -> str:
             if idx + 1 < len(hunk_lines) and hunk_lines[idx + 1].startswith("\\ No newline at end of file"):
                 body = body.rstrip("\n")
             if prefix == " ":
-                if old_index >= len(original_lines) or original_lines[old_index] != body:
-                    raise EditingError("Diff context does not match the current file.")
-                result.append(body)
-                old_index += 1
-                consumed_old += 1
-                consumed_new += 1
+                old_sequence.append(body)
+                new_sequence.append(body)
             elif prefix == "-":
-                if old_index >= len(original_lines) or original_lines[old_index] != body:
-                    raise EditingError("Diff removal does not match the current file.")
-                old_index += 1
-                consumed_old += 1
-                changed_lines += 1
+                old_sequence.append(body)
+                hunk_changed += 1
             elif prefix == "+":
-                result.append(body)
-                consumed_new += 1
-                changed_lines += 1
+                new_sequence.append(body)
+                hunk_changed += 1
             else:
                 raise EditingError("Malformed line inside diff hunk.")
-        if consumed_old != old_count or consumed_new != new_count:
-            raise EditingError("Diff hunk line counts do not match.")
+        changed_lines += hunk_changed
+
+        if old_sequence:
+            matches = [
+                start
+                for start in range(old_index, len(original_lines) - len(old_sequence) + 1)
+                if original_lines[start:start + len(old_sequence)] == old_sequence
+            ]
+            if not matches:
+                raise EditingError("Diff context or removed lines do not match the current file exactly.")
+            if len(matches) > 1:
+                raise EditingError("Diff hunk is ambiguous: context matches multiple places in the current file.")
+            match_index = matches[0]
+        else:
+            # Pure insertion (no context/removed lines to match): fall back
+            # to the header's insertion point, bounds-checked.
+            match_index = header_old_start if header_old_count == 0 else header_old_start - 1
+            if match_index < old_index or match_index > len(original_lines):
+                raise EditingError("Diff hunk does not fit the current file.")
+
+        result.extend(original_lines[old_index:match_index])
+        result.extend(new_sequence)
+        old_index = match_index + len(old_sequence)
         hunk_count += 1
     if hunk_count == 0 or changed_lines == 0 or changed_lines > MAX_CHANGED_LINES:
         raise EditingError("Edit has no changes or too many changed lines.")

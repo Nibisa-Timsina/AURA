@@ -413,3 +413,59 @@ def test_criterion_29_original_project_unchanged_after_cli_task(tmp_path, monkey
     assert result.exit_code == 0, result.output
     assert gateway.calls == 2
     assert tree_state(project) == before
+
+
+def test_edit_proposal_loop_stops_after_3_rejected_proposals(tmp_path, monkeypatch):
+    import pytest
+
+    from aura.agent import AgentError, run_edit_proposal
+
+    bad_diff = (
+        "--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n"
+        " def wrong(items):\n"
+        "-    return len(items)\n"
+        "+    return sum(1 for _ in items)\n"
+    )
+
+    class AlwaysBadProposal:
+        def __init__(self):
+            self.calls = 0
+
+        def complete(self, messages, tools, max_tokens):
+            self.calls += 1
+            return GatewayResult(
+                message={
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [{
+                        "id": f"call_{self.calls}",
+                        "type": "function",
+                        "function": {
+                            "name": "propose_edit",
+                            "arguments": json.dumps({"path": "app.py", "unified_diff": bad_diff}),
+                        },
+                    }],
+                },
+                usage={"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+                model=settings.MODEL_NAME,
+            )
+
+        def close(self):
+            pass
+
+    text = "def count(items):\n    return len(items)\n"
+    project = tmp_path / "project"
+    snapshot = tmp_path / "snapshot"
+    project.mkdir()
+    snapshot.mkdir()
+    (project / "app.py").write_text(text, encoding="utf-8")
+    (snapshot / "app.py").write_text(text, encoding="utf-8")
+    manifest = {"files": {"app.py": {"sha256": "0" * 64}}}
+    monkeypatch.setattr(settings, "TASK_LOGS_DIR", tmp_path / "logs")
+
+    gateway = AlwaysBadProposal()
+    with pytest.raises(AgentError) as excinfo:
+        run_edit_proposal("fix count", "task-bad-proposals", project, snapshot, manifest, gateway=gateway)
+    assert gateway.calls == 3
+    assert "Stopped after 3 rejected edit proposals" in str(excinfo.value)
+    assert "do not match the current file exactly" in str(excinfo.value)

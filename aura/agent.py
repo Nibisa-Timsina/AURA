@@ -205,6 +205,7 @@ def run_edit_proposal(
     usage_records: list[dict[str, Any]] = []
     read_ledger: dict[str, set[int]] = {}
     stop_reason = None
+    rejected_proposals = 0
 
     try:
         while True:
@@ -263,8 +264,21 @@ def run_edit_proposal(
                     function = call["function"]
                     name = function["name"]
                     if name == "propose_edit":
-                        proposal = editing.parse_edit_proposal(message)
-                        approval = editing.prepare_edit(project_root, manifest, snapshot_dir, proposal)
+                        try:
+                            proposal = editing.parse_edit_proposal(message)
+                            approval = editing.prepare_edit(project_root, manifest, snapshot_dir, proposal)
+                        except editing.EditingError as exc:
+                            rejected_proposals += 1
+                            if rejected_proposals >= 3:
+                                stop_reason = f"Stopped after 3 rejected edit proposals; last reason: {exc}"
+                                break
+                            tool_result = (
+                                f"Tool error: {type(exc).__name__}: proposal rejected "
+                                f"({rejected_proposals}/3): {exc}. "
+                                "Propose a corrected unified diff."
+                            )
+                            messages.append({"role": "tool", "tool_call_id": call["id"], "content": tool_result})
+                            continue
                         summary = {
                             "task_id": task_id,
                             "tool_calls": tool_calls,

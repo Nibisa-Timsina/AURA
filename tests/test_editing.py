@@ -425,3 +425,42 @@ def test_refuses_u2029_paragraph_separator(tmp_path):
     with pytest.raises(editing.EditingError, match="Unsafe characters"):
         editing.prepare_edit(project, manifest, snapshot, parse(model))
     assert target.read_bytes() == old.encode("utf-8")
+
+
+def test_prepare_edit_accepts_wrong_hunk_counts_and_start(tmp_path):
+    import re
+
+    project, snapshot, backups, manifest, target = setup_project(tmp_path)
+    old_text = target.read_text(encoding="utf-8")
+    new_text = "def count(items):\n    return sum(1 for _ in items)\n"
+    diff = make_diff(old_text, new_text)
+    mangled, count = re.subn(r"^@@ .* @@$", "@@ -99,99 +42,77 @@", diff, count=1, flags=re.MULTILINE)
+    assert count == 1
+
+    approval = editing.prepare_edit(
+        project, manifest, snapshot, parse(FakeModel([proposal_call("app.py", mangled)]))
+    )
+    assert approval.new_bytes == new_text.encode("utf-8")
+    # The user sees (and approves) the exact recomputed final diff.
+    assert approval.diff_text == editing.build_display_diff(
+        old_text.encode("utf-8"), new_text.encode("utf-8"), "app.py"
+    )
+
+
+@pytest.mark.parametrize(
+    "bad_diff",
+    [
+        # Wrong context line.
+        "--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n def wrong(items):\n-    return len(items)\n+    return sum(1 for _ in items)\n",
+        # Wrong removed line.
+        "--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,2 @@\n def count(items):\n-    return 999\n+    return sum(1 for _ in items)\n",
+    ],
+)
+def test_prepare_edit_rejects_wrong_context_or_removed_line_exactly(tmp_path, bad_diff):
+    project, snapshot, backups, manifest, target = setup_project(tmp_path)
+    old = target.read_bytes()
+    model = FakeModel([proposal_call("app.py", bad_diff)])
+    with pytest.raises(editing.EditingError, match="do not match the current file exactly"):
+        editing.prepare_edit(project, manifest, snapshot, parse(model))
+    assert target.read_bytes() == old
+    assert list(backups.iterdir()) == []
