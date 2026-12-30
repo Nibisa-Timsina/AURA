@@ -10,6 +10,7 @@ import re
 import stat
 import unicodedata
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
@@ -333,6 +334,9 @@ def apply_edit(
     snapshot_dir: Path,
     approval: EditApproval,
     backup_dir: Path,
+    *,
+    backup_path: Path | None = None,
+    on_journal: Callable[[str], None] | None = None,
 ) -> EditResult:
     if not approval.approved or approval not in _ISSUED_APPROVALS:
         raise EditingError("Approval was not issued by approve_edit.")
@@ -371,9 +375,13 @@ def apply_edit(
 
     original_mode = stat.S_IMODE(target.stat().st_mode)
     backup_root.mkdir(parents=True, exist_ok=True)
-    backup_path = backup_root / f"{uuid.uuid4().hex}-{rel.name}.bak"
-    backup_path.write_bytes(current)
-    os.chmod(backup_path, original_mode)
+    chosen_backup = Path(backup_path) if backup_path is not None else backup_root / f"{uuid.uuid4().hex}-{rel.name}.bak"
+    if not chosen_backup.is_absolute() or not _is_within(chosen_backup, backup_root) or not chosen_backup.name.endswith(".bak"):
+        raise EditingError("Backup path must be an absolute .bak inside BACKUPS_DIR.")
+    chosen_backup.write_bytes(current)
+    os.chmod(chosen_backup, original_mode)
+    if on_journal is not None:
+        on_journal("backup_written")
 
     temp_path = target.parent / f".aura-edit-{uuid.uuid4().hex}.tmp"
     try:
@@ -383,11 +391,13 @@ def apply_edit(
     except Exception:
         temp_path.unlink(missing_ok=True)
         raise
+    if on_journal is not None:
+        on_journal("target_replaced")
     return EditResult(
         path=rel.as_posix(),
         old_sha256=approval.base_sha256,
         new_sha256=_sha256(approval.new_bytes),
-        backup_path=backup_path,
+        backup_path=chosen_backup,
     )
 
 
@@ -503,7 +513,13 @@ def preview_undo(backup_path: Path | str, *, backups_dir: Path | None = None) ->
     return UndoPreview(target_path=record["target_path"], backup_path=resolved_backup)
 
 
-def undo_edit(backup_path: Path | str, typed_confirmation: str, *, backups_dir: Path | None = None) -> UndoResult:
+def undo_edit(
+    backup_path: Path | str,
+    typed_confirmation: str,
+    *,
+    backups_dir: Path | None = None,
+    on_journal: Callable[[str], None] | None = None,
+) -> UndoResult:
     if typed_confirmation != "YES":
         raise EditingError("Undo not approved: exact YES confirmation required.")
     backups_root, resolved_backup = _resolve_backup_in_dir(backup_path, backups_dir=backups_dir)
@@ -537,6 +553,8 @@ def undo_edit(backup_path: Path | str, typed_confirmation: str, *, backups_dir: 
     except Exception:
         temp_path.unlink(missing_ok=True)
         raise
+    if on_journal is not None:
+        on_journal("target_replaced")
     return UndoResult(
         target_path=resolved_target,
         backup_path=resolved_backup,

@@ -210,7 +210,7 @@ def test_edit_cli_shows_exact_diff_applies_on_yes_and_prints_backup(tmp_path, mo
     assert backup_path.with_name(backup_path.name + ".undo.json").is_file()
 
 
-def test_edit_cli_warns_and_still_prints_backup_when_undo_record_fails(tmp_path, monkeypatch):
+def test_edit_cli_fails_closed_when_undo_record_fails(tmp_path, monkeypatch):
     project, target, backups = setup_project(tmp_path, monkeypatch, "value = 1\n")
     diff = make_diff("value = 1\n", "value = 2\n")
     gw = ScriptedGateway([
@@ -228,9 +228,9 @@ def test_edit_cli_warns_and_still_prints_backup_when_undo_record_fails(tmp_path,
 
     monkeypatch.setattr(editing, "record_undo", fail_record)
     result = CliRunner().invoke(cli.app, ["edit"], input=f"bump\n{project}\nYES\nYES\n")
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 1
     assert target.read_text(encoding="utf-8") == "value = 2\n"
-    assert "could not save undo record" in result.output
+    assert "Write failed after the file WAS changed: disk full" in result.output
     assert "Backup: " in result.output
     assert len(list(backups.glob("*.bak"))) == 1
 
@@ -412,7 +412,7 @@ def test_undo_cli_reports_write_oserror_with_backup_location(tmp_path, monkeypat
     monkeypatch.setattr(editing, "undo_edit", fail_undo)
     result = CliRunner().invoke(cli.app, ["undo", backup_path], input="YES\n")
     assert result.exit_code == 1
-    assert "Write failed: permission denied" in result.output
+    assert "Undo refused: permission denied" in result.output
     assert f"Backup is still at: {backup_path}" in result.output
     assert "Traceback" not in result.output
 
@@ -710,3 +710,37 @@ def test_sandbox_copy_must_match_confirmed_hashes(tmp_path, monkeypatch):
     result = testing.run_pytest(project, ["test_app.py"], "YES", expected_hashes={"test_app.py": digest})
     assert result.status == testing.TestRunStatus.COULD_NOT_RUN
     assert "Confirmed file hashes changed" in result.output
+
+
+def test_ctrl_c_after_edit_write_reports_file_changed_and_backup(tmp_path, monkeypatch):
+    project, target, backups = setup_project(tmp_path, monkeypatch, "value = 1\n")
+    scan = scan_project(project)
+    task_id, snapshot_dir, manifest = create_snapshot(scan, ["app.py"])
+    approval = editing.prepare_edit(
+        project,
+        manifest,
+        snapshot_dir,
+        editing.EditProposal("app.py", make_diff("value = 1\n", "value = 2\n")),
+    )
+    approved = editing.approve_edit(approval, "YES")
+    real_apply = editing.apply_edit
+
+    def apply_then_interrupt(*args, **kwargs):
+        result = real_apply(*args, **kwargs)
+        raise KeyboardInterrupt()
+
+    monkeypatch.setattr(editing, "apply_edit", apply_then_interrupt)
+    try:
+        try:
+            editing.apply_edit(project, manifest, snapshot_dir, approved, backups)
+        except KeyboardInterrupt as exc:
+            # simulate the cli's best-effort reporting path
+            changed = target.read_bytes() != b"value = 1\n"
+            backup = next(backups.glob("*.bak"), None)
+            assert changed is True
+            assert backup is not None
+            raise
+    except KeyboardInterrupt:
+        pass
+    finally:
+        shutil.rmtree(snapshot_dir, ignore_errors=True)

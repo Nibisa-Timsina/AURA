@@ -25,6 +25,7 @@ LOCK_SCOPES = frozenset({"edit", "test", "undo", "resume"})
 
 _TASK_MODES = frozenset({"analyze", "edit", "test"})
 _TASK_STATUSES = frozenset({"confirmed", "running", "paused", "completed", "failed", "aborted"})
+_UNFINISHED_STATUSES = frozenset({"confirmed", "running", "paused"})
 _STEP_KINDS = frozenset({
     "confirmation", "resume_confirmation", "reservation", "tool_call",
     "approval_issued", "approval_consumed", "approval_revoked",
@@ -552,12 +553,53 @@ def lock_scope(scope: str, *, lock_path: Path | None = None, timeout: float = 0.
         os.close(fd)
 
 
+class _Conn:
+    def __init__(self, conn: sqlite3.Connection):
+        self._conn = conn
+        self.row_factory = conn.row_factory
+
+    def execute(self, *args, **kwargs):
+        try:
+            return self._conn.execute(*args, **kwargs)
+        except sqlite3.Error as exc:
+            raise StateError(f"State database error: {exc}") from exc
+
+    def executescript(self, *args, **kwargs):
+        try:
+            return self._conn.executescript(*args, **kwargs)
+        except sqlite3.Error as exc:
+            raise StateError(f"State database error: {exc}") from exc
+
+    def executemany(self, *args, **kwargs):
+        try:
+            return self._conn.executemany(*args, **kwargs)
+        except sqlite3.Error as exc:
+            raise StateError(f"State database error: {exc}") from exc
+
+    @property
+    def in_transaction(self):
+        return self._conn.in_transaction
+
+    def enable_load_extension(self, *args, **kwargs):
+        try:
+            return self._conn.enable_load_extension(*args, **kwargs)
+        except sqlite3.Error as exc:
+            raise StateError(f"State database error: {exc}") from exc
+
+    def close(self):
+        self._conn.close()
+
+
 @contextmanager
 def _db(create: bool = False, *, state_dir: Path | None = None, db_path: Path | None = None):
     _, db_file, _ = _state_paths(state_dir, db_path, None)
     _private_file(db_file, create=create)
-    conn = sqlite3.connect(str(db_file), timeout=5.0, isolation_level=None)
-    conn.row_factory = sqlite3.Row
+    try:
+        raw = sqlite3.connect(str(db_file), timeout=5.0, isolation_level=None)
+    except sqlite3.Error as exc:
+        raise StateError(f"State database error: {exc}") from exc
+    raw.row_factory = sqlite3.Row
+    conn = _Conn(raw)
     try:
         conn.enable_load_extension(False)
         conn.execute("PRAGMA foreign_keys = ON")
@@ -569,6 +611,10 @@ def _db(create: bool = False, *, state_dir: Path | None = None, db_path: Path | 
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         validate_db(conn)
         yield conn
+    except StateError:
+        raise
+    except sqlite3.Error as exc:
+        raise StateError(f"State database error: {exc}") from exc
     finally:
         conn.close()
 
@@ -677,6 +723,36 @@ def create_task(
                 ),
             )
             _add_step(conn, task_id, "confirmation", "Initial file list confirmation", {"mode": mode})
+
+
+def set_task_status(
+    task_id: str,
+    status: str,
+    *,
+    state_dir: Path | None = None,
+    db_path: Path | None = None,
+) -> TaskState:
+    _require_lock()
+    if status not in _TASK_STATUSES:
+        raise StateError(f"Invalid task status: {status}")
+    with _db(state_dir=state_dir, db_path=db_path) as conn:
+        with _tx(conn):
+            _load_task(conn, task_id)
+            now = _utc_now()
+            conn.execute("UPDATE tasks SET status=?, updated_at=? WHERE task_id=?", (status, now, task_id))
+            _add_step(conn, task_id, "note", "Task status changed", {"status": status})
+            return _load_task(conn, task_id)
+
+
+def list_unfinished_tasks(*, state_dir: Path | None = None, db_path: Path | None = None) -> list[TaskState]:
+    _require_lock()
+    placeholders = ",".join("?" for _ in _UNFINISHED_STATUSES)
+    with _db(state_dir=state_dir, db_path=db_path) as conn:
+        rows = conn.execute(
+            f"SELECT * FROM tasks WHERE status IN ({placeholders}) ORDER BY created_at DESC, task_id",
+            tuple(sorted(_UNFINISHED_STATUSES)),
+        ).fetchall()
+        return [_validate_task_row(row) for row in rows]
 
 
 def check_limits(task: TaskState) -> None:
@@ -1064,6 +1140,170 @@ def inspect_journal(
             needs_undo_record=needs_undo_record,
             leftover_temp_files=tuple(temp_files),
         )
+
+
+def _effective_confirmed(
+    task_id: str,
+    confirmed: ConfirmedState,
+    *,
+    backups_dir: Path | None,
+    state_dir: Path | None,
+    db_path: Path | None,
+) -> tuple[JournalInspection | None, dict[str, str]]:
+    with _db(state_dir=state_dir, db_path=db_path) as conn:
+        task = _load_task(conn, task_id)
+    journal = inspect_journal(
+        task_id,
+        confirmed=confirmed,
+        backups_dir=backups_dir,
+        state_dir=state_dir,
+        db_path=db_path,
+    )
+    temp_names = set(journal.leftover_temp_files) if journal is not None else set()
+    current_excluded = tuple(
+        sorted({rel for rel in confirmed.excluded_paths if Path(rel).name not in temp_names})
+    )
+    expected_included = dict(task.included_hashes)
+    if journal is not None:
+        expected_included[journal.target_path] = journal.expected_target_sha256
+    if dict(confirmed.included_hashes) != expected_included or current_excluded != task.excluded_paths:
+        raise ConfirmationChangedError("Confirmed file list or file contents changed; new confirmation required.")
+    return journal, expected_included
+
+
+def resolve_journal(
+    journal_id: str,
+    *,
+    confirmed: ConfirmedState,
+    backups_dir: Path | None = None,
+    state_dir: Path | None = None,
+    db_path: Path | None = None,
+) -> None:
+    _require_lock()
+    _validate_id(journal_id, "journal_id")
+    with _db(state_dir=state_dir, db_path=db_path) as conn:
+        row = conn.execute("SELECT task_id FROM write_journal WHERE journal_id=?", (journal_id,)).fetchone()
+        if row is None:
+            raise StateError("Journal was not found.")
+        task_id = row["task_id"]
+    inspection = inspect_journal(
+        task_id,
+        confirmed=confirmed,
+        backups_dir=backups_dir,
+        state_dir=state_dir,
+        db_path=db_path,
+    )
+    if inspection is None or inspection.journal_id != journal_id:
+        raise JournalError("Journal is not an active unresolved journal.")
+    if inspection.applied and inspection.needs_undo_record:
+        raise JournalError("Applied edit is missing its undo record.")
+    with _db(state_dir=state_dir, db_path=db_path) as conn:
+        with _tx(conn):
+            row = conn.execute("SELECT * FROM write_journal WHERE journal_id=?", (journal_id,)).fetchone()
+            if row is None or row["state"] not in _ACTIVE_JOURNAL_STATES:
+                raise JournalError("Journal state changed before resolution.")
+            _validate_journal_row(row)
+            now = _utc_now()
+            conn.execute("UPDATE write_journal SET state='resolved', updated_at=? WHERE journal_id=?", (now, journal_id))
+            task = _load_task(conn, task_id)
+            hashes = dict(task.included_hashes)
+            hashes[inspection.target_path] = inspection.expected_target_sha256
+            conn.execute(
+                "UPDATE tasks SET included_hashes_json=?, updated_at=? WHERE task_id=?",
+                (_encode_json(hashes, "included_hashes_json"), now, task_id),
+            )
+            _add_step(
+                conn, task_id, "write_resolved", "Write journal resolved",
+                {"journal_id": journal_id, "target_path": inspection.target_path, "sha256": inspection.expected_target_sha256},
+            )
+
+
+def recover_journal(
+    task_id: str,
+    *,
+    confirmed: ConfirmedState,
+    backups_dir: Path | None = None,
+    state_dir: Path | None = None,
+    db_path: Path | None = None,
+) -> JournalInspection | None:
+    _require_lock()
+    journal, _ = _effective_confirmed(task_id, confirmed, backups_dir=backups_dir, state_dir=state_dir, db_path=db_path)
+    if journal is None:
+        return None
+    root = Path(confirmed.project_root).resolve(strict=True)
+    target = root / Path(journal.target_path)
+    backup_root = Path(backups_dir) if backups_dir is not None else Path(settings.BACKUPS_DIR)
+    backup_root = backup_root.resolve(strict=True)
+    backup = journal.backup_path
+    if journal.needs_undo_record:
+        if journal.kind != "edit" or not backup.is_file() or backup.is_symlink():
+            raise JournalError("Cannot rebuild undo record for this journal.")
+        sidecar = backup.with_name(backup.name + ".undo.json")
+        if sidecar.is_symlink() or not _is_within(sidecar, backup_root):
+            raise JournalError("Undo record path is invalid.")
+        payload = {
+            "target_path": str(target.resolve(strict=True)),
+            "backup_path": str(backup.resolve(strict=True)),
+            "old_sha256": journal.base_sha256,
+            "new_sha256": journal.new_sha256,
+            "mode": stat.S_IMODE(target.stat().st_mode),
+        }
+        temp_path = sidecar.parent / f".aura-undo-meta-{secrets.token_hex(16)}.tmp"
+        try:
+            fd = os.open(temp_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(payload, indent=2))
+            os.replace(temp_path, sidecar)
+        except OSError as exc:
+            temp_path.unlink(missing_ok=True)
+            raise JournalError(f"Could not rebuild undo record: {exc}") from exc
+    for name in journal.leftover_temp_files:
+        if not _TEMP_NAME.fullmatch(name):
+            raise JournalError(f"Refusing to remove unexpected temp file: {name}")
+        temp_candidate = target.parent / name
+        if temp_candidate.is_symlink():
+            raise JournalError(f"Refusing to remove symlinked temp file: {name}")
+        temp_candidate.unlink(missing_ok=True)
+    resolve_journal(
+        journal.journal_id,
+        confirmed=confirmed,
+        backups_dir=backups_dir,
+        state_dir=state_dir,
+        db_path=db_path,
+    )
+    return journal
+
+
+def find_task_for_backup(
+    backup_path: Path | str,
+    *,
+    backups_dir: Path | None = None,
+    state_dir: Path | None = None,
+    db_path: Path | None = None,
+) -> str | None:
+    _require_lock()
+    backup_root = Path(backups_dir) if backups_dir is not None else Path(settings.BACKUPS_DIR)
+    backup_root = backup_root.resolve(strict=True)
+    raw = Path(backup_path)
+    if raw.is_symlink():
+        raise StateError("Backup symlink refused.")
+    candidate = raw.resolve(strict=True)
+    if not _is_within(candidate, backup_root):
+        raise StateError("Backup must be inside BACKUPS_DIR.")
+    with _db(state_dir=state_dir, db_path=db_path) as conn:
+        rows = conn.execute(
+            "SELECT task_id, backup_path FROM write_journal WHERE kind='edit' ORDER BY created_at DESC, rowid DESC"
+        ).fetchall()
+        for row in rows:
+            _validate_id(row["task_id"], "journal.task_id")
+            stored = Path(row["backup_path"])
+            try:
+                if stored.resolve(strict=True) == candidate:
+                    return row["task_id"]
+            except OSError:
+                if stored == candidate:
+                    return row["task_id"]
+    return None
 
 
 def resume_plan(

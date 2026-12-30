@@ -13,3 +13,5 @@ workspace/task_logs/
 workspace/reports/
 workspace/backups/
 workspace/state/
+
+trials/
