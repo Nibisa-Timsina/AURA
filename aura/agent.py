@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import editing, settings
+from . import state, editing, settings, state
 from .gateway import GeminiGateway, GatewayError
 from .prompts import EDIT_MODE_SYSTEM_PROMPT, PROPOSE_EDIT_TOOL, READ_TOOL, SYSTEM_PROMPT
 from .tools import read_snapshot_files
@@ -28,6 +28,39 @@ def _save_usage(task_id: str, records: list[dict[str, Any]]) -> None:
     settings.TASK_LOGS_DIR.mkdir(parents=True, exist_ok=True)
     path = settings.TASK_LOGS_DIR / f"{task_id}-usage.json"
     path.write_text(json.dumps({"task_id": task_id, "requests": records, "cumulative_total_tokens": sum(r["total_tokens"] for r in records)}, indent=2), encoding="utf-8")
+
+
+def _state_enabled() -> bool:
+    return bool(state._ACTIVE_LOCK) and settings.STATE_DB_PATH.exists()
+
+
+def _reserve(task_id: str, estimate: int) -> str | None:
+    if not _state_enabled():
+        return None
+    try:
+        return state.reserve_tokens(task_id, estimate).reservation_id
+    except state.StateError:
+        return None
+
+
+def _settle(reservation_id: str | None, actual_tokens: int) -> None:
+    if reservation_id is None or not _state_enabled():
+        return
+    try:
+        state.settle_reservation(reservation_id, actual_tokens)
+    except state.StateLimitError:
+        raise
+    except state.StateError:
+        return
+
+
+def _record_tool_call(task_id: str) -> None:
+    if not _state_enabled():
+        return
+    try:
+        state.record_tool_call(task_id)
+    except state.StateError:
+        return
 
 
 def run_analysis(task: str, task_id: str, snapshot_dir: Path, manifest: dict, gateway: GeminiGateway | None = None) -> tuple[Path, dict[str, Any]]:
@@ -57,6 +90,7 @@ def run_analysis(task: str, task_id: str, snapshot_dir: Path, manifest: dict, ga
                 stop_reason = "200,000-token task budget would be exceeded"
                 break
             max_output = min(settings.MAX_OUTPUT_TOKENS_PER_REQUEST, remaining - estimate)
+            reservation_id = _reserve(task_id, estimate)
             result = gateway.complete(messages, [READ_TOOL], max_output)
             message = result.message
             usage = result.usage
@@ -67,6 +101,7 @@ def run_analysis(task: str, task_id: str, snapshot_dir: Path, manifest: dict, ga
                 usage_kind = "estimated"
             else:
                 usage_kind = "actual_provider_usage"
+            _settle(reservation_id, usage["total_tokens"])
             usage_records.append({
                 "model": result.model,
                 "prompt_tokens": usage["prompt_tokens"],
@@ -91,6 +126,7 @@ def run_analysis(task: str, task_id: str, snapshot_dir: Path, manifest: dict, ga
             messages.append(assistant_message)
             for call in tool_calls_response:
                 tool_calls += 1
+                _record_tool_call(task_id)
                 if tool_calls > settings.MAX_TOOL_CALLS:
                     stop_reason = "20-tool-call task limit reached"
                     break
@@ -183,6 +219,7 @@ def run_edit_proposal(
                 stop_reason = "200,000-token task budget would be exceeded"
                 break
             max_output = min(settings.MAX_OUTPUT_TOKENS_PER_REQUEST, remaining - estimate)
+            reservation_id = _reserve(task_id, estimate)
             result = gateway.complete(messages, tools, max_output)
             message = result.message
             usage = result.usage
@@ -193,6 +230,7 @@ def run_edit_proposal(
                 usage_kind = "estimated"
             else:
                 usage_kind = "actual_provider_usage"
+            _settle(reservation_id, usage["total_tokens"])
             usage_records.append({
                 "model": result.model,
                 "prompt_tokens": usage["prompt_tokens"],
@@ -217,6 +255,7 @@ def run_edit_proposal(
 
             for call in tool_calls_response:
                 tool_calls += 1
+                _record_tool_call(task_id)
                 if tool_calls > settings.MAX_TOOL_CALLS:
                     stop_reason = "20-tool-call task limit reached"
                     break

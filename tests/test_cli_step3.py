@@ -671,3 +671,49 @@ def test_ctrl_c_after_edit_write_reports_file_changed(tmp_path, monkeypatch):
     assert str(backup) in result.output
     assert "Traceback" not in result.output
     assert target.read_text(encoding="utf-8") == "value = 2\n"
+
+
+def test_edit_saves_model_usage_totals_to_state(tmp_path, monkeypatch):
+    project, target, backups = setup(tmp_path, monkeypatch, "value = 1\n")
+    state_dir = tmp_path / "state"
+    db_path = state_dir / "aura.sqlite3"
+    lock_path = state_dir / ".lock"
+    monkeypatch.setattr(settings, "STATE_DIR", state_dir)
+    monkeypatch.setattr(settings, "STATE_DB_PATH", db_path)
+    monkeypatch.setattr(settings, "STATE_LOCK_PATH", lock_path)
+
+    usage_totals = [1000, 1000, 1000, 1000, 1000, 1000, 2039]
+    messages = [
+        {"role": "assistant", "content": None, "tool_calls": [make_call("read_snapshot_files", {"paths": ["app.py"]}, "c1")]},
+        {"role": "assistant", "content": None, "tool_calls": [make_call("read_snapshot_files", {"paths": ["app.py"]}, "c2")]},
+        {"role": "assistant", "content": None, "tool_calls": [make_call("read_snapshot_files", {"paths": ["app.py"]}, "c3")]},
+        {"role": "assistant", "content": None, "tool_calls": [make_call("read_snapshot_files", {"paths": ["app.py"]}, "c4")]},
+        {"role": "assistant", "content": None, "tool_calls": [make_call("read_snapshot_files", {"paths": ["app.py"]}, "c5")]},
+        {"role": "assistant", "content": None, "tool_calls": [make_call("read_snapshot_files", {"paths": ["app.py"]}, "c6")]},
+        {"role": "assistant", "content": None, "tool_calls": [make_call("propose_edit", {"path": "app.py", "unified_diff": make_diff("value = 1\n", "value = 2\n")}, "c7")]},
+    ]
+
+    class UsageGateway:
+        def __init__(self):
+            self.i = 0
+        def complete(self, messages, tools, max_output_tokens):
+            msg = messages
+            m = messages_list[self.i]
+            total = usage_totals[self.i]
+            self.i += 1
+            return GatewayResult(message=m, usage={"prompt_tokens": total - 1, "completion_tokens": 1, "total_tokens": total}, model="mock-model")
+        def close(self):
+            pass
+
+    messages_list = messages
+    monkeypatch.setattr(cli, "run_edit_proposal", lambda task, task_id, root, snap, manifest: agent.run_edit_proposal(task, task_id, root, snap, manifest, gateway=UsageGateway()))
+
+    result = CliRunner().invoke(cli.app, ["edit"], input=f"bump\n{project}\nYES\nYES\n")
+    assert result.exit_code == 0, result.output
+    assert "Cumulative tokens: 8039" in result.output
+    assert "Tool calls: 7" in result.output
+
+    task_id = last_task_id(result)
+    row = state.get_task(task_id)
+    assert row.tokens_used == 8039
+    assert row.tool_calls_used == 7

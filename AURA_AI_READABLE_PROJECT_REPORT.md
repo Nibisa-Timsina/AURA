@@ -808,3 +808,12 @@ Latest plain pytest suite for section 13: **193 passed** (`.venv/bin/python -m p
 | Approvals never reused; resume asks the model again only after user confirmation | **met** | `aura/state.py:issue_approval`, `consume_approval`, `revoke_approvals`, `resume_plan`, `confirm_resume` (exact `YES` after verified plan; no automatic test or write replay); `test_approvals_are_one_time_and_resume_revokes_them` |
 
 Latest plain pytest suite for section 14: **222 passed** (`.venv/bin/python -m pytest`; 29 new tests in `tests/test_state.py`). No live API call by this assistant; no commit.
+
+## 15. Step 3 part 2 update (2026-12-30)
+
+Step 3: `aura edit` now saves token and tool-call usage.
+Verified: automated CLI test in tests/test_cli_step3.py; live check
+2026-12-30 (7 tool calls, 8247 tokens, matching the CLI);
+full test suite 261 passed.
+Not done: resume command in the CLI. Step 3 is incomplete.
+This section replaces older "not wired up" notes for `aura edit` usage tracking.

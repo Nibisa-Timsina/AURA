@@ -354,7 +354,7 @@ def edit() -> None:
             _verify_confirmation(confirmed)
             snap_id, snapshot_dir, manifest = create_snapshot(_confirmed_scan(confirmed), list(confirmed.included_hashes))
             _verify_confirmation(confirmed, snapshot_dir=snapshot_dir)
-            approval, summary = run_edit_proposal(task, snap_id, confirmed.project_root, snapshot_dir, manifest)
+            approval, summary = run_edit_proposal(task, task_id, confirmed.project_root, snapshot_dir, manifest)
             typer.echo("--- Proposed diff ---")
             typer.echo(approval.diff_text, nl=not approval.diff_text.endswith("\n"))
             typer.echo("--- End diff ---")
