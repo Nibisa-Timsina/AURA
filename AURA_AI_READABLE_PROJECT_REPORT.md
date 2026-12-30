@@ -3,8 +3,8 @@
 **Project name:** AURA  
 **Full name:** Autonomous Unified Reasoning Assistant  
 **Document purpose:** Authoritative, AI-readable project context for future AI assistants, coding agents, and human collaborators.  
-**Current status:** Step 1 is **complete** as of 2026-12-26. The package/gateway/CLI/agent/snapshot/verification code, automated tests, and bundled-fixture evaluation runner are in place; all 30 acceptance criteria are marked met (section 11), with live evaluation scores and known limitations retained in section 12. The provider is Gemini (OpenAI-compatible endpoint); 74 pytest tests passed in the latest verified run. Step 2 is planned but not started.  
-**Last updated:** 2026-12-26
+**Current status:** Steps 1 and 2 are complete. Step 3 works for `edit` (saved state, usage tracking, resume). Step 4 is postponed. See sections 15-17; known limitations are retained.  
+**Last updated:** 2026-12-30
 
 ---
 
@@ -279,7 +279,7 @@ Step 1 must not edit the target project, execute project code, run shell command
 
 ### Step 2 — Sandbox, editing, tests, and approvals
 
-**Status: POSTPONED — not implemented**
+**Status: COMPLETE — see section 13**
 
 After Step 1 is complete and verified:
 
@@ -296,7 +296,7 @@ These action-approval rules belong to Step 2. They do not replace Step 1's separ
 
 ### Step 3 — Persistent task state and safe resume
 
-**Status: IN PROGRESS — part 1 (`aura/state.py` + `tests/test_state.py`) built and verified; not connected to the CLI, agent, or editing**
+**Status: connected to the CLI; `edit` resume built and live-checked — see sections 15-17. The notes below describe the original part 1 and its plan.**
 
 Use built-in `sqlite3` (no new dependencies), stored in `workspace/state/` (`aura.sqlite3` and `aura.lock`), gitignored, directory `0700`, files `0600`, symlinks refused. Never store API keys, environment values, full file copies, message payloads, or full diffs; screen every saved and loaded text field with `aura.tools` secret rules, `editing.sanitize_display`, and length caps. Treat the database as untrusted input: fixed schema and `user_version`, exact columns, allowlisted enums, row/size caps, `quick_check`/`foreign_key_check`, counter-to-step integrity, relative/symlink-free paths, and parameterized SQL only.
 
